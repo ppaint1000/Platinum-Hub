@@ -9,6 +9,9 @@ import { jobMargin } from "@/lib/jobs/margin";
 import { fetchClaims, fetchVariations, money, variationTotals } from "@/lib/jobs/jobFinance";
 import type { JobStatus } from "@/lib/jobs/status";
 import { formatNZDay } from "@/lib/timesheets/formatNZ";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { billedAgainstOrders, orderKey } from "@/lib/orders/billed";
+import { BilledLines } from "@/components/orders/BilledLines";
 
 type JobRow = {
   id: string;
@@ -129,6 +132,32 @@ export default async function JobOverviewPage({ params }: { params: Promise<{ id
   const supervision = ((supervisionRows ?? []) as { amount: number; hours: number; missing_rate: boolean }[])[0] ?? null;
 
   if (!job) return null;
+
+  // Orders placed for this job: order book numbers (Log an order) and orders
+  // made in the Orders app, with what's been billed against each. Service
+  // role - order numbers are admin-only by RLS, and this page is already
+  // limited to Jobs users.
+  const admin = createAdminClient();
+  const [{ data: loggedOrders }, { data: hubOrders }] = await Promise.all([
+    admin
+      .from("job_order_numbers")
+      .select("id, order_number, created_at")
+      .eq("job_id", id)
+      .order("created_at", { ascending: false })
+      .returns<{ id: string; order_number: string; created_at: string }[]>(),
+    admin
+      .from("orders")
+      .select("id, supplier, project, project_number, order_date, order_items(line_total)")
+      .eq("job_id", id)
+      .order("order_date", { ascending: false })
+      .returns<{ id: string; supplier: string; project: string; project_number: string | null; order_date: string; order_items: { line_total: number }[] }[]>(),
+  ]);
+  const billed = await billedAgainstOrders([...(loggedOrders ?? []).map((o) => o.order_number), ...(hubOrders ?? []).map((o) => o.project_number)]);
+  const orderCount = (loggedOrders ?? []).length + (hubOrders ?? []).length;
+  const billedSum = [...billed.values()].flat().reduce((s, l) => s + l.amount, 0);
+  const awaitingBill =
+    (loggedOrders ?? []).filter((o) => !billed.get(orderKey(o.order_number))?.length).length +
+    (hubOrders ?? []).filter((o) => !billed.get(orderKey(o.project_number))?.length).length;
 
   const crewIds = [...new Set((bookings ?? []).flatMap((b) => b.crew))];
   const { data: crewRows } = crewIds.length
@@ -398,6 +427,50 @@ export default async function JobOverviewPage({ params }: { params: Promise<{ id
                     <span className="tabular-nums text-ink-soft">
                       {money(x.amount)} · {x.status === "approved" ? "Approved" : x.status === "declined" ? "Declined" : "Waiting"}
                     </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </Card>
+        <Card title="Orders" action={<CardLink href="/jobs/order-numbers">Log an order →</CardLink>}>
+          {orderCount === 0 ? (
+            <p className="text-sm text-ink-soft">No orders placed for this job yet.</p>
+          ) : (
+            <>
+              <div className="mb-3 grid grid-cols-3 gap-4">
+                <Detail label="Orders">{orderCount}</Detail>
+                <Detail label="Billed so far">{money(billedSum)}</Detail>
+                <Detail label="Waiting for a bill">
+                  <span className={awaitingBill ? "text-amber-700" : undefined}>{awaitingBill}</span>
+                </Detail>
+              </div>
+              <ul className="divide-y divide-line text-sm">
+                {(loggedOrders ?? []).map((o) => (
+                  <li key={o.id} className="py-2">
+                    <div className="flex flex-wrap justify-between gap-2">
+                      <span className="font-mono font-semibold text-ink">{o.order_number}</span>
+                      <span className="text-xs text-ink-faint">Order book · logged {nzDate(o.created_at)}</span>
+                    </div>
+                    <div className="mt-1">
+                      <BilledLines lines={billed.get(orderKey(o.order_number))} />
+                    </div>
+                  </li>
+                ))}
+                {(hubOrders ?? []).map((o) => (
+                  <li key={o.id} className="py-2">
+                    <div className="flex flex-wrap justify-between gap-2">
+                      <Link href={`/orders/${o.id}`} className="font-medium text-ink hover:underline">
+                        {o.project_number && <span className="font-mono">{o.project_number} </span>}
+                        {o.supplier}
+                      </Link>
+                      <span className="text-xs text-ink-faint">
+                        {nzDate(o.order_date)} · ordered {money(o.order_items.reduce((s, i) => s + Number(i.line_total), 0))}
+                      </span>
+                    </div>
+                    <div className="mt-1">
+                      <BilledLines lines={billed.get(orderKey(o.project_number))} />
+                    </div>
                   </li>
                 ))}
               </ul>

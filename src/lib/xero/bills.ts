@@ -62,20 +62,28 @@ export async function syncXeroBills(): Promise<BillSyncResult> {
     db.from('supplier_invoices').select('invoice_number'),
   ])
   const jobByKey = new Map((jobs ?? []).map((j) => [jobKey(j.job_number as string), j.id as string]))
-  const orderList = (orders ?? []).map((o) => ({ key: norm(o.order_number as string), jobId: o.job_id as string })).filter((o) => o.key.length >= 3)
+  const orderList = (orders ?? [])
+    .map((o) => ({ key: norm(o.order_number as string), number: o.order_number as string, jobId: o.job_id as string }))
+    .filter((o) => o.key.length >= 3)
   const supplierOf = new Map((suppliers ?? []).map((s) => [norm(s.contact_name as string), s]))
   const otherCategory = (cats ?? []).find((c) => c.key === 'other')?.id as string | undefined
   const linkOf = new Map((links ?? []).map((l) => [l.xero_bill_id as string, l]))
   const alreadyUploaded = new Set((uploaded ?? []).map((u) => norm(u.invoice_number as string)).filter(Boolean))
 
-  const findJob = (b: XeroBill): string | undefined => {
+  // The job, and the logged order number it came in on (if any). A bill
+  // naming the job's number still records an order number of that job.
+  const findJob = (b: XeroBill): { jobId?: string; orderNumber: string | null } => {
     const texts = [b.Reference, b.InvoiceNumber, ...(b.LineItems ?? []).map((l) => l.Description)]
-    for (const t of texts) {
-      const j = jobByKey.get(jobKey(t) ?? '')
-      if (j) return j
-    }
     const hay = norm(texts.join(' '))
-    return orderList.find((o) => hay.includes(o.key))?.jobId
+    let byNumber: string | undefined
+    for (const t of texts) {
+      byNumber = jobByKey.get(jobKey(t) ?? '')
+      if (byNumber) break
+    }
+    const order = byNumber
+      ? orderList.find((o) => o.jobId === byNumber && hay.includes(o.key))
+      : orderList.find((o) => hay.includes(o.key))
+    return { jobId: byNumber ?? order?.jobId, orderNumber: order?.number ?? null }
   }
 
   // New suppliers appear on the Xero bills page to give a category.
@@ -107,7 +115,8 @@ export async function syncXeroBills(): Promise<BillSyncResult> {
     }
 
     const link = linkOf.get(b.InvoiceID)
-    const matched = findJob(b)
+    const found = findJob(b)
+    const matched = found.jobId
     const jobId = matched ?? (link?.job_id as string | undefined)
     if (!jobId) {
       await remove()
@@ -135,12 +144,14 @@ export async function syncXeroBills(): Promise<BillSyncResult> {
       source: 'xero_bill',
       incurred_at: b.DateString.slice(0, 10),
       xero_bill_id: b.InvoiceID,
+      // Hand-linked bills keep the order number saved with them (linkBillAction).
+      ...(found.orderNumber ? { order_number: found.orderNumber } : {}),
     }
     if (existing) {
-      await db.from('job_actual_costs').update(row).eq('id', existing.id)
+      await withoutMissingOrderColumn(row, (r) => db.from('job_actual_costs').update(r).eq('id', existing.id))
       result.updated++
     } else {
-      await db.from('job_actual_costs').insert(row)
+      await withoutMissingOrderColumn(row, (r) => db.from('job_actual_costs').insert(r))
       result.added++
     }
     if (link && matched) await db.from('xero_unmatched_bills').delete().eq('xero_bill_id', b.InvoiceID)
@@ -148,6 +159,20 @@ export async function syncXeroBills(): Promise<BillSyncResult> {
 
   await db.from('xero_connection').update({ bills_synced_at: startedAt }).eq('id', 1)
   return result
+}
+
+// Until supabase/order_bill_links.sql has been run there's no order_number
+// column - save the bill without it rather than not at all.
+async function withoutMissingOrderColumn<R extends Record<string, unknown>>(
+  row: R,
+  save: (r: Record<string, unknown>) => PromiseLike<{ error: { message: string } | null }>
+) {
+  const { error } = await save(row)
+  if (error && 'order_number' in row && /order_number/.test(error.message)) {
+    const { order_number: _drop, ...rest } = row
+    void _drop
+    await save(rest)
+  }
 }
 
 // Hand-pick the job for an unmatched bill (kept, so changes in Xero follow).

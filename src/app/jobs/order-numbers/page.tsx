@@ -8,6 +8,9 @@ import { canLogOrders } from "./access";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { OrderNumberForm, RemoveOrderNumber } from "./order-form";
 import { byRecentClockIn, latestClockInByJob } from "@/lib/jobs/recentClockIns";
+import { billedAgainstOrders, orderKey } from "@/lib/orders/billed";
+import { BilledLines } from "@/components/orders/BilledLines";
+import { fmtDate } from "@/lib/orders/format";
 
 export default async function OrderNumbersPage() {
   const access = await canLogOrders();
@@ -23,11 +26,13 @@ export default async function OrderNumbersPage() {
       .returns<{ id: string; job_number: string | null; name: string; status: string; client: { name: string } | null }[]>(),
     db
       .from("job_order_numbers")
-      .select("id, order_number, created_at, jobs(job_number, name)")
+      .select("id, order_number, created_at, job_id, jobs(job_number, name)")
       .order("created_at", { ascending: false })
       .limit(40),
     latestClockInByJob(),
   ]);
+  // What's come in against each order (Xero bills, uploaded invoices).
+  const billed = await billedAgainstOrders((recent ?? []).map((r) => r.order_number as string));
   // The jobs crews clocked in to most recently first.
   const jobOptions = byRecentClockIn(jobs ?? [], latest).map((j) => ({ id: j.id, label: `${j.job_number ?? ""} ${j.name}${j.client?.name ? ` (${j.client.name})` : ""}`.trim() }));
 
@@ -53,12 +58,31 @@ export default async function OrderNumbersPage() {
           {(recent ?? []).map((r) => {
             const j = (Array.isArray(r.jobs) ? r.jobs[0] : r.jobs) as { job_number: string | null; name: string } | null;
             return (
-              <li key={r.id as string} className="flex items-center justify-between gap-3 px-3 py-2">
-                <span>
-                  <span className="font-mono font-semibold">{r.order_number as string}</span>
-                  <span className="text-ink-soft"> → {j ? `${j.job_number ?? ""} ${j.name}` : "—"}</span>
-                </span>
-                <RemoveOrderNumber id={r.id as string} />
+              <li key={r.id as string} className="px-3 py-2">
+                <div className="flex items-center justify-between gap-3">
+                  <span>
+                    <span className="font-mono font-semibold">{r.order_number as string}</span>
+                    <span className="text-ink-soft">
+                      {" → "}
+                      {j ? (
+                        access.admin ? (
+                          <Link href={`/jobs/${r.job_id as string}`} className="hover:text-ink hover:underline">
+                            {`${j.job_number ?? ""} ${j.name}`}
+                          </Link>
+                        ) : (
+                          `${j.job_number ?? ""} ${j.name}`
+                        )
+                      ) : (
+                        "—"
+                      )}
+                    </span>
+                    <span className="text-xs text-ink-faint"> · logged {fmtDate(new Date(r.created_at as string).toLocaleDateString("en-CA", { timeZone: "Pacific/Auckland" }))}</span>
+                  </span>
+                  <RemoveOrderNumber id={r.id as string} />
+                </div>
+                <div className="mt-1 pl-1">
+                  <BilledLines lines={billed.get(orderKey(r.order_number as string))} />
+                </div>
               </li>
             );
           })}
