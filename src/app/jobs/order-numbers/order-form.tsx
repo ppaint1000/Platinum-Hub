@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { addOrderNumberAction, removeOrderNumberAction } from "./actions";
 
 const field = "min-h-11 w-full rounded-lg border border-line bg-white px-3 text-base";
@@ -68,5 +68,26 @@ export function RemoveOrderNumber({ id }: { id: string }) {
     >
       Remove
     </button>
+  );
+}
+
+// Show one job's orders (?job=<id>), or all recent ones.
+export function JobFilter({ jobOptions, value }: { jobOptions: { id: string; label: string }[]; value: string }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  return (
+    <select
+      value={value}
+      onChange={(e) => router.push(e.target.value ? `${pathname}?job=${e.target.value}` : pathname)}
+      aria-label="Show orders for"
+      className="min-h-10 max-w-full rounded-lg border border-line bg-white px-3 text-sm sm:max-w-xs"
+    >
+      <option value="">All jobs</option>
+      {jobOptions.map((j) => (
+        <option key={j.id} value={j.id}>
+          {j.label}
+        </option>
+      ))}
+    </select>
   );
 }
