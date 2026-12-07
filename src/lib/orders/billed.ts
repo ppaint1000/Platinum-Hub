@@ -12,6 +12,9 @@ export type BilledLine = {
   label: string;
   date: string | null;
   amount: number;
+  // What was on the supplier invoice (uploaded invoices only - Xero bills
+  // only bring their total across).
+  items?: { id: string; code: string | null; description: string; quantity: number; amount: number }[];
 };
 
 // Order numbers match ignoring case, spaces and punctuation.
@@ -30,7 +33,7 @@ export async function billedAgainstOrders(orderNumbers: (string | null | undefin
     db.from("job_actual_costs").select("id, description, amount, incurred_at, order_number").eq("source", "xero_bill").in("order_number", numbers),
     db
       .from("supplier_invoices")
-      .select("id, invoice_number, invoice_date, subtotal, total, customer_po_number, supplier:suppliers(name)")
+      .select("id, invoice_number, invoice_date, subtotal, total, customer_po_number, supplier:suppliers(name), lines:supplier_invoice_lines(id, line_no, item_code, description, quantity, subtotal)")
       .not("customer_po_number", "is", null),
   ]);
 
@@ -54,6 +57,16 @@ export async function billedAgainstOrders(orderNumbers: (string | null | undefin
       label: `${supplier} invoice ${(inv.invoice_number as string | null) ?? ""}`.trim(),
       date: (inv.invoice_date as string | null) ?? null,
       amount: Number(inv.subtotal ?? inv.total ?? 0),
+      items: ((inv.lines ?? []) as { id: string; line_no: number | null; item_code: string | null; description: string | null; quantity: number | null; subtotal: number | null }[])
+        .slice()
+        .sort((a, b) => (a.line_no ?? 0) - (b.line_no ?? 0))
+        .map((l) => ({
+          id: l.id,
+          code: l.item_code,
+          description: l.description ?? l.item_code ?? "Item",
+          quantity: Number(l.quantity ?? 0),
+          amount: Number(l.subtotal ?? 0),
+        })),
     });
   }
   for (const lines of out.values()) lines.sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
