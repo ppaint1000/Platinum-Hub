@@ -43,6 +43,8 @@ export function NewUserForm({ staffTypes }: { staffTypes: StaffType[] }) {
   // Email them a link to set their own password, or show a temporary one.
   const [invite, setInvite] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
+  // Doesn't clock in or out - no login; shifts added from their timesheet.
+  const [noClock, setNoClock] = useState(false);
 
   function changeRole(next: Role) {
     setRole(next);
@@ -65,6 +67,7 @@ export function NewUserForm({ staffTypes }: { staffTypes: StaffType[] }) {
     setFullName("");
     setEmail("");
     setStaffTypeId("");
+    setNoClock(false);
     changeRole("painter");
   }
 
@@ -74,14 +77,24 @@ export function NewUserForm({ staffTypes }: { staffTypes: StaffType[] }) {
     setError(null);
 
     setNotice(null);
-    const result = await createUserAction({ fullName, email, role, access, defaultApp, staffTypeId: staffTypeId || null, invite });
+    const result = await createUserAction({
+      fullName,
+      email,
+      role,
+      access: noClock ? { ...access, timesheets: true } : access,
+      defaultApp,
+      staffTypeId: staffTypeId || null,
+      invite: !noClock && invite,
+      noClock,
+    });
     setSaving(false);
 
     if (result.error) {
       setError(result.error);
       return;
     }
-    if (result.tempPassword) setTempPassword(result.tempPassword);
+    if (noClock) setNotice(`${fullName.trim()} added - add their shifts in Timesheet Report → Add shift.`);
+    else if (result.tempPassword) setTempPassword(result.tempPassword);
     else setNotice(`Invite emailed to ${email.trim()} - they set their own password from the link.`);
     resetForm();
     setOpen(false);
@@ -112,10 +125,17 @@ export function NewUserForm({ staffTypes }: { staffTypes: StaffType[] }) {
                 className="mt-1 w-full rounded border border-line px-2 py-1.5 text-sm"
               />
             </div>
+            <label className="flex items-start gap-2 text-sm text-ink-soft">
+              <input type="checkbox" checked={noClock} onChange={(e) => setNoClock(e.target.checked)} className="mt-0.5" />
+              <span>
+                Doesn&apos;t clock in or out
+                <span className="block text-xs">No login - their shifts are added from the timesheet they send in.</span>
+              </span>
+            </label>
             <div>
-              <label className="block text-sm font-medium text-ink">Email</label>
+              <label className="block text-sm font-medium text-ink">{noClock ? "Email they send timesheets from (optional)" : "Email"}</label>
               <input
-                required
+                required={!noClock}
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -183,7 +203,7 @@ export function NewUserForm({ staffTypes }: { staffTypes: StaffType[] }) {
               </select>
             </div>
 
-            <div>
+            {!noClock && <div>
               <span className="block text-sm font-medium text-ink">Signing in</span>
               <label className="mt-1 flex items-center gap-2 text-sm text-ink-soft">
                 <input type="radio" checked={invite} onChange={() => setInvite(true)} />
@@ -193,7 +213,7 @@ export function NewUserForm({ staffTypes }: { staffTypes: StaffType[] }) {
                 <input type="radio" checked={!invite} onChange={() => setInvite(false)} />
                 Give me a temporary password to pass on
               </label>
-            </div>
+            </div>}
 
             {error && (
               <p className="text-sm" style={{ color: overBudgetColor }}>

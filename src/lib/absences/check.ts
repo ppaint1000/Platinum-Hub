@@ -61,6 +61,8 @@ async function flagMissingClockIns() {
     .eq("is_active", true)
     // Supervisors' absences are recorded by hand, so they're never flagged.
     .not("role", "in", "(admin,supervisor)")
+    // Don't clock in (shifts added from their timesheet) - not flagged either.
+    .eq("no_clock", false)
     .returns<{ id: string }[]>();
 
   const present = new Set((entries ?? []).map((e) => `${e.user_id}|${nzDateKey(e.clock_in_at as string)}`));

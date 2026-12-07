@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
-import { updateMultiDeviceAction, updateUserDetailsAction } from "@/app/users/actions";
+import { updateMultiDeviceAction, updateNoClockAction, updateUserDetailsAction } from "@/app/users/actions";
 import { resendInvite, sendPasswordReset } from "@/lib/timesheets/actions/staff";
 import { EmailActionButton } from "@/app/timesheets/admin/staff/email-action-button";
 import { SetPasswordForm } from "@/app/timesheets/admin/staff/set-password-form";
@@ -23,6 +23,7 @@ export function UserMore({
     pending: boolean;
     is_active: boolean;
     allow_multiple_devices: boolean;
+    no_clock: boolean;
   };
   staffTypes: StaffType[];
 }) {
@@ -33,6 +34,19 @@ export function UserMore({
   const [multi, setMulti] = useState(user.allow_multiple_devices);
   const [multiError, setMultiError] = useState<string | null>(null);
   const [savingMulti, startSavingMulti] = useTransition();
+  const [noClock, setNoClock] = useState(user.no_clock);
+  const [savingNoClock, startSavingNoClock] = useTransition();
+  function toggleNoClock(on: boolean) {
+    setNoClock(on);
+    setMultiError(null);
+    startSavingNoClock(async () => {
+      const result = await updateNoClockAction(user.id, on);
+      if (result?.error) {
+        setNoClock(!on);
+        setMultiError(result.error);
+      }
+    });
+  }
   const changed = name.trim() !== user.full_name || (staffType || null) !== user.staff_type_id;
 
   function save() {
@@ -136,6 +150,21 @@ export function UserMore({
             Can stay signed in on more than one device
             <span className="block text-xs text-ink-soft">
               Off: signing in on a new phone or computer signs them out everywhere else.
+            </span>
+          </span>
+        </label>
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={noClock}
+            disabled={savingNoClock}
+            onChange={(e) => toggleNoClock(e.target.checked)}
+            className="mt-0.5"
+          />
+          <span>
+            Doesn&apos;t clock in or out
+            <span className="block text-xs text-ink-soft">
+              Their shifts are added from the timesheet they send in (Timesheet Report → Add shift). No clock reminders, never flagged absent.
             </span>
           </span>
         </label>

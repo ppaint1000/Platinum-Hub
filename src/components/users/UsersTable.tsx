@@ -57,6 +57,8 @@ export type UserRow = {
   pending: boolean;
   // May stay signed in on several devices (else signing in elsewhere signs the old one out).
   allow_multiple_devices: boolean;
+  // Doesn't clock in or out (shifts added from their timesheet).
+  no_clock: boolean;
 };
 
 // Every page someone can be given, grouped as on the side menu. Ticked =

@@ -28,6 +28,8 @@ export async function createUserAction(input: {
   // Email them a link to set their own password, instead of showing a
   // temporary one here.
   invite?: boolean;
+  // Doesn't clock in or out: no login, shifts added from their timesheet.
+  noClock?: boolean;
 }) {
   await requireAdmin();
 
@@ -35,7 +37,19 @@ export async function createUserAction(input: {
   let tempPassword: string | null = null;
   let userId: string;
 
-  if (input.invite) {
+  if (input.noClock) {
+    // A password nobody is told - they never sign in. Their real email (the
+    // one they send timesheets from) if given, else a made-up one.
+    const slug = input.fullName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "staff";
+    if (!input.email.trim()) input = { ...input, email: `${slug}.${randomBytes(3).toString("hex")}@no-login.platinumpainters.co.nz` };
+    const { data: created, error: createError } = await admin.auth.admin.createUser({
+      email: input.email.trim(),
+      password: randomBytes(24).toString("base64url"),
+      email_confirm: true,
+    });
+    if (createError || !created.user) return { error: createError?.message ?? "Could not add them." };
+    userId = created.user.id;
+  } else if (input.invite) {
     const { error, userId: invitedId } = await sendAuthEmail(input.email.trim(), "invite", input.fullName.trim());
     if (error || !invitedId) return { error: error ?? "Could not send the invite." };
     userId = invitedId;
@@ -63,6 +77,7 @@ export async function createUserAction(input: {
     role: input.role,
     is_active: true,
     staff_type_id: input.staffTypeId || null,
+    ...(input.noClock ? { no_clock: true } : {}),
   });
 
   if (profileError) {
@@ -152,6 +167,16 @@ export async function updateSalesAuthorityAction(userId: string, granted: boolea
 
   if (error) return { error: error.message };
 
+  revalidatePath("/users");
+  return {};
+}
+
+// Doesn't clock in or out - shifts are added from their timesheet, so no
+// clock reminders and never flagged absent.
+export async function updateNoClockAction(userId: string, noClock: boolean) {
+  const supabase = await requireAdmin();
+  const { error } = await supabase.from("profiles").update({ no_clock: noClock }).eq("id", userId);
+  if (error) return { error: error.message };
   revalidatePath("/users");
   return {};
 }
