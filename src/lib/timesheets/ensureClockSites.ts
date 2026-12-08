@@ -16,6 +16,8 @@ export async function ensureClockSitesForInProgressJobs() {
     .from('jobs')
     .select('id, name, client_id, status')
     .in('status', SITE_STATUSES)
+    // Archived jobs keep their sites closed.
+    .is('archived_at', null)
     .returns<{ id: string; name: string; client_id: string | null; status: string }[]>()
   if (!jobs?.length) return
 

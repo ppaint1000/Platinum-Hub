@@ -268,3 +268,27 @@ export async function setLeadSourceAction(jobIds: string[], leadSource: string) 
   revalidatePath("/reports/marketing");
   return {};
 }
+
+// Archive a job (or bring it back). Archived jobs drop off the Jobs list,
+// the Production board, the dashboard and the daily alerts, and their
+// clock-in sites are closed - and stay closed even if the job was left In
+// progress. Hours, costs and claims are kept. Admin-only.
+export async function setJobArchivedAction(jobId: string, archived: boolean) {
+  const supabase = await requireAdmin();
+  const { data: updated, error } = await supabase
+    .from("jobs")
+    .update({ archived_at: archived ? new Date().toISOString() : null })
+    .eq("id", jobId)
+    .select("id");
+  if (error) return { error: error.message };
+  if (!updated?.length) return { error: "Job could not be updated." };
+  if (archived) {
+    const { error: siteError } = await createAdminClient().from("sites").update({ is_active: false }).eq("job_id", jobId);
+    if (siteError) return { error: `Archived, but its clock-in site couldn't be closed: ${siteError.message}` };
+  }
+  revalidatePath("/jobs");
+  revalidatePath(`/jobs/${jobId}`);
+  revalidatePath("/production");
+  revalidatePath("/timesheets/admin/sites");
+  return {};
+}

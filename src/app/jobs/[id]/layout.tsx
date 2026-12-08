@@ -13,6 +13,7 @@ import { MarkAsCompleteButton } from "@/components/jobs/MarkAsCompleteButton";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { JobStatusControl } from "@/components/jobs/JobStatusControl";
 import { DeleteJobButton } from "@/components/jobs/DeleteJobButton";
+import { ArchiveJobButton } from "@/components/jobs/ArchiveJobButton";
 import { EditJobDetailsButton } from "@/components/jobs/EditJobDetailsButton";
 import { AssignSalesPersonBanner } from "@/components/jobs/AssignSalesPersonBanner";
 import { JobSubNav } from "@/components/jobs/JobSubNav";
@@ -37,6 +38,7 @@ type JobRow = {
   completed_at: string | null;
   source_quote_id: string | null;
   work_order_url: string | null;
+  archived_at: string | null;
   client: { name: string } | null;
 };
 
@@ -53,7 +55,7 @@ export default async function JobLayout({
   const { data: job } = await supabase
     .from("jobs")
     .select(
-      "id, job_number, name, description, status, quoted_sell_total, quoted_hours, lead_by, lead_by_user_id, lead_source, client_id, lost_at, lost_to, completed_at, source_quote_id, work_order_url, client:clients(name)"
+      "id, job_number, name, description, status, quoted_sell_total, quoted_hours, lead_by, lead_by_user_id, lead_source, client_id, lost_at, lost_to, completed_at, source_quote_id, work_order_url, archived_at, client:clients(name)"
     )
     .eq("id", id)
     .single<JobRow>();
@@ -101,6 +103,9 @@ export default async function JobLayout({
           <div className="mb-1 flex items-center gap-3">
             <span className="font-mono text-sm text-ink-faint">{job.job_number ?? "No job number yet"}</span>
             <StatusLabel status={job.status} />
+            {job.archived_at && (
+              <span className="rounded-full bg-paper-sunken px-2 py-0.5 text-xs font-medium text-ink-soft">Archived {formatNZDay(job.archived_at)}</span>
+            )}
           </div>
           <h1 className="text-3xl font-bold text-ink">{job.name}</h1>
           <p className="mt-1 text-sm text-ink-soft">
@@ -168,6 +173,7 @@ export default async function JobLayout({
             lostToOptions={lostToOptions}
             salesTeam={salesTeam}
           />
+          <ArchiveJobButton jobId={job.id} jobName={job.name} archived={!!job.archived_at} />
           <DeleteJobButton jobId={job.id} jobName={job.name} costLineCount={costLineCount ?? 0} />
         </div>
       </div>

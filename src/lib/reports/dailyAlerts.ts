@@ -22,7 +22,7 @@ async function findAlerts(origin: string): Promise<Alert[]> {
     db.from("requests").select("created_at").gte("created_at", nzDayStartUtcIso(weekAgo)),
     db
       .from("jobs")
-      .select("id, job_number, name, status, quoted_at, won_at, lost_at, completed_at, quoted_sell_total")
+      .select("id, job_number, name, status, quoted_at, won_at, lost_at, completed_at, quoted_sell_total, archived_at")
       .returns<
         {
           id: string;
@@ -34,6 +34,7 @@ async function findAlerts(origin: string): Promise<Alert[]> {
           lost_at: string | null;
           completed_at: string | null;
           quoted_sell_total: number | null;
+          archived_at: string | null;
         }[]
       >(),
     db
@@ -99,7 +100,7 @@ async function findAlerts(origin: string): Promise<Alert[]> {
   }
 
   // 4. Finished but not invoiced after a week.
-  for (const j of all.filter((j) => j.status === "complete" && j.completed_at && j.completed_at.slice(0, 10) <= weekAgo)) {
+  for (const j of all.filter((j) => j.status === "complete" && !j.archived_at && j.completed_at && j.completed_at.slice(0, 10) <= weekAgo)) {
     alerts.push({
       key: `not_invoiced:${j.id}`,
       title: `Finished a week ago, not invoiced: ${label(j)}`,

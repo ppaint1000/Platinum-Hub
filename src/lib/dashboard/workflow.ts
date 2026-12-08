@@ -37,6 +37,7 @@ export async function loadWorkflow(supabase: SupabaseClient, monthKey: string): 
       .from("jobs")
       .select("id, job_number, name, status, quoted_sell_total, client:clients(name)")
       .in("status", ["won", "scheduled", "in_progress", "complete", "invoiced"])
+      .is("archived_at", null)
       .order("name")
       .returns<JobRow[]>(),
   ]);

@@ -70,7 +70,8 @@ function money(n: number) {
   }).format(n);
 }
 
-export default async function JobsPage() {
+export default async function JobsPage({ searchParams }: { searchParams: Promise<{ archived?: string }> }) {
+  const showArchived = (await searchParams).archived === "1";
   const supabase = await requireAppAccess("jobs");
   // Quotes undecided for 8 months go On Hold before the list is read.
   await runAutoOnHold();
@@ -80,9 +81,9 @@ export default async function JobsPage() {
       supabase
         .from("jobs")
         .select(
-          "id, job_number, name, status, quoted_sell_total, quoted_hours, created_at, updated_at, quoted_at, won_at, completed_at, lost_at, lost_to, lead_by_user_id, client:clients(name), lead:profiles!lead_by_user_id(full_name)"
+          "id, job_number, name, status, quoted_sell_total, quoted_hours, created_at, updated_at, quoted_at, won_at, completed_at, lost_at, lost_to, lead_by_user_id, archived_at, client:clients(name), lead:profiles!lead_by_user_id(full_name)"
         )
-        .returns<JobRow[]>(),
+        .returns<(JobRow & { archived_at: string | null })[]>(),
       supabase
         .from("job_totals")
         .select("job_id, budgeted_total, actual_total, hours_actual")
@@ -96,7 +97,9 @@ export default async function JobsPage() {
       hoursAlertCounts(),
     ]);
 
-  const rows = [...(jobs ?? [])].sort((a, b) => jobSortDate(b).localeCompare(jobSortDate(a)));
+  const archivedCount = (jobs ?? []).filter((j) => j.archived_at).length;
+  // Archived jobs only show when asked for (Show archived).
+  const rows = [...(jobs ?? [])].filter((j) => (showArchived ? !!j.archived_at : !j.archived_at)).sort((a, b) => jobSortDate(b).localeCompare(jobSortDate(a)));
   const totalsByJob = new Map((totals ?? []).map((t) => [t.job_id, t]));
 
   const counts = {
@@ -157,10 +160,15 @@ export default async function JobsPage() {
           >
             Lost to report
           </Link>
+          {(archivedCount > 0 || showArchived) && (
+            <Link href={showArchived ? "/jobs" : "/jobs?archived=1"} className="text-sm font-medium text-ink-soft hover:text-ink">
+              {showArchived ? "← All jobs" : `Show archived (${archivedCount})`}
+            </Link>
+          )}
         </div>
       </div>
 
-      <h1 className="mb-2 text-3xl font-bold text-ink">Jobs</h1>
+      <h1 className="mb-2 text-3xl font-bold text-ink">{showArchived ? "Archived jobs" : "Jobs"}</h1>
       {(hoursAlerts.waiting > 0 || hoursAlerts.noRate > 0) && (
         <Link
           href="/jobs/hours"
