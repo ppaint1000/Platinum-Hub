@@ -8,7 +8,8 @@ import { JobHealth, type HealthItem } from "@/components/jobs/JobHealth";
 import { jobMargin } from "@/lib/jobs/margin";
 import { fetchClaims, fetchVariations, money, variationTotals } from "@/lib/jobs/jobFinance";
 import type { JobStatus } from "@/lib/jobs/status";
-import { formatNZDay } from "@/lib/timesheets/formatNZ";
+import { formatNZDay, nzDateKey, nzDayStartUtcIso, nzTodayDateString } from "@/lib/timesheets/formatNZ";
+import { OnSiteNow, type OnSitePerson } from "@/components/jobs/OnSiteNow";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { billedAgainstOrders, orderKey } from "@/lib/orders/billed";
 import { BilledLines } from "@/components/orders/BilledLines";
@@ -115,7 +116,7 @@ export default async function JobOverviewPage({ params }: { params: Promise<{ id
         .order("sort_order")
         .returns<BudgetRow[]>(),
       supabase.from("job_totals").select("actual_total, hours_actual").eq("job_id", id).maybeSingle<{ actual_total: number; hours_actual: number }>(),
-      supabase.from("sites").select("name, address").eq("job_id", id).returns<{ name: string; address: string | null }[]>(),
+      supabase.from("sites").select("id, name, address").eq("job_id", id).returns<{ id: string; name: string; address: string | null }[]>(),
       supabase
         .from("job_bookings")
         .select("id, start_date, end_date, crew, notes")
@@ -158,6 +159,42 @@ export default async function JobOverviewPage({ params }: { params: Promise<{ id
   const awaitingBill =
     (loggedOrders ?? []).filter((o) => !billed.get(orderKey(o.order_number))?.length).length +
     (hubOrders ?? []).filter((o) => !billed.get(orderKey(o.project_number))?.length).length;
+
+  // On site now: shifts on this job's clock-in sites that are still open,
+  // and today's finished ones, for the live clock card.
+  const siteIds = (sites ?? []).map((s) => s.id);
+  const siteName = new Map((sites ?? []).map((s) => [s.id, s.name]));
+  const todayKey = nzTodayDateString();
+  const serverNow = new Date().getTime();
+  const { data: liveRows } = siteIds.length
+    ? await admin
+        .from("timesheet_entries")
+        .select("id, user_id, site_id, clock_in_at, clock_out_at, break_minutes")
+        .in("site_id", siteIds)
+        .or(`clock_out_at.is.null,clock_in_at.gte.${nzDayStartUtcIso(todayKey)}`)
+        .order("clock_in_at")
+        .returns<{ id: string; user_id: string; site_id: string; clock_in_at: string; clock_out_at: string | null; break_minutes: number | null }[]>()
+    : { data: [] as { id: string; user_id: string; site_id: string; clock_in_at: string; clock_out_at: string | null; break_minutes: number | null }[] };
+  const liveUserIds = [...new Set((liveRows ?? []).map((r) => r.user_id))];
+  const { data: liveNames } = liveUserIds.length
+    ? await admin.from("profiles").select("id, full_name").in("id", liveUserIds).returns<{ id: string; full_name: string }[]>()
+    : { data: [] as { id: string; full_name: string }[] };
+  const liveName = new Map((liveNames ?? []).map((p) => [p.id, p.full_name]));
+  const openToday = (liveRows ?? []).filter((r) => !r.clock_out_at && nzDateKey(r.clock_in_at) === todayKey);
+  const onSite: OnSitePerson[] = openToday.map((r) => ({
+    entryId: r.id,
+    name: liveName.get(r.user_id) ?? "Someone",
+    site: siteIds.length > 1 ? siteName.get(r.site_id) ?? "" : "",
+    clockInAt: r.clock_in_at,
+    breakMinutes: r.break_minutes ?? 0,
+  }));
+  const finishedTodayHours = (liveRows ?? [])
+    .filter((r) => r.clock_out_at && nzDateKey(r.clock_in_at) === todayKey)
+    .reduce((s, r) => s + Math.max(0, (Date.parse(r.clock_out_at!) - Date.parse(r.clock_in_at)) / 3600000 - (r.break_minutes ?? 0) / 60), 0);
+  const forgotten = (liveRows ?? [])
+    .filter((r) => !r.clock_out_at && nzDateKey(r.clock_in_at) < todayKey)
+    .map((r) => ({ name: liveName.get(r.user_id) ?? "Someone", since: formatNZDay(nzDateKey(r.clock_in_at), { weekday: "short", day: "numeric", month: "short" }) }));
+  const showOnSite = ["won", "scheduled", "in_progress"].includes(job.status) || onSite.length > 0 || finishedTodayHours > 0;
 
   const crewIds = [...new Set((bookings ?? []).flatMap((b) => b.crew))];
   const { data: crewRows } = crewIds.length
@@ -213,6 +250,8 @@ export default async function JobOverviewPage({ params }: { params: Promise<{ id
           <span className="ml-auto font-semibold text-accent">Approve →</span>
         </Link>
       )}
+
+      {showOnSite && <OnSiteNow people={onSite} finishedTodayHours={finishedTodayHours} forgotten={forgotten} serverNow={serverNow} />}
 
       <JobHealth items={healthItems} />
 
