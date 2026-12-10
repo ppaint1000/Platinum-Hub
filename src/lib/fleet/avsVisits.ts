@@ -108,6 +108,8 @@ export async function loadSites(db: Db): Promise<SiteLite[]> {
   return (data ?? []).filter((s) => !s.is_travel);
 }
 
+const SUPPLIERS = /\b(resene|bunnings|mitre 10|placemakers|dulux|wattyl|carters|itm|paint ?& ?paper)\b/;
+
 // Which site a stop was at, and how sure we are.
 export function matchSite(
   address: string,
@@ -124,9 +126,18 @@ export function matchSite(
     const office = sites.find((s) => s.is_office);
     if (office) return { siteId: office.id, match: "office" };
   }
+  // Paint shops and suppliers: never a job.
+  if (SUPPLIERS.test(norm)) return { siteId: null, match: "ignored" };
   const k = streetKey(address);
   if (!k) return { siteId: null, match: "none" };
-  const atAddress = sites.filter((s) => s.address && sameStreetAddress(k, streetKey(s.address)));
+  let atAddress = sites.filter((s) => s.address && sameStreetAddress(k, streetKey(s.address)));
+  // GPS often puts the vehicle a few doors along: same street, number within 20.
+  if (!atAddress.length) {
+    atAddress = sites.filter((s) => {
+      const sk = s.address ? streetKey(s.address) : null;
+      return !!sk && sk.street === k.street && Math.abs(sk.from - k.from) <= 20;
+    });
+  }
   const active = atAddress.filter((s) => s.is_active);
   const pool = active.length ? active : atAddress;
   if (pool.length === 1) return { siteId: pool[0].id, match: pool[0].is_office ? "office" : "auto" };
