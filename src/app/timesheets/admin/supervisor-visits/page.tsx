@@ -11,6 +11,9 @@ import { recentWeekEndings, weekEndingLabel } from '@/lib/timesheets/timesheetPh
 import { loadSites, weekSummary } from '@/lib/fleet/avsVisits'
 import { reimportWeek, setVisitSite } from './actions'
 
+// Reading a week of AVS emails can take a while.
+export const maxDuration = 60
+
 const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const MATCH_LABEL: Record<string, string> = {
   auto: 'Matched by address',

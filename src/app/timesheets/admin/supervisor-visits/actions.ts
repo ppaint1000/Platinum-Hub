@@ -8,7 +8,7 @@ import { redirect } from 'next/navigation'
 import { requireAdmin } from '@/lib/timesheets/authGuards'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { addDays, nzTodayDateString } from '@/lib/timesheets/formatNZ'
-import { importAvsDay } from '@/lib/fleet/avsVisits'
+import { fetchAvsReports, importAvsDay } from '@/lib/fleet/avsVisits'
 
 const PATH = '/timesheets/admin/supervisor-visits'
 const str = (f: FormData, k: string) => {
@@ -52,11 +52,18 @@ export async function reimportWeek(formData: FormData) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(monday)) return
   const today = nzTodayDateString()
   const notes: string[] = []
+  const last = addDays(today, -1) < addDays(monday, 6) ? addDays(today, -1) : addDays(monday, 6)
+  let reports
+  try {
+    reports = last >= monday ? await fetchAvsReports(monday, last) : new Map()
+  } catch (e) {
+    redirect(`${PATH}?week=${addDays(monday, 6)}&msg=${encodeURIComponent(e instanceof Error ? e.message : 'Could not read the email')}`)
+  }
   for (let i = 0; i < 7; i++) {
     const day = addDays(monday, i)
     if (day >= today) break
     try {
-      const r = await importAvsDay(day)
+      const r = await importAvsDay(day, undefined, reports)
       if ('skipped' in r) notes.push(`${day.slice(8, 10)}/${day.slice(5, 7)}: ${r.skipped}`)
       else {
         const v = Object.entries(r.vehicles ?? {})

@@ -42,21 +42,23 @@ function htmlPart(node: MessageStructureObject | undefined): MessageStructureObj
   return node.type?.toLowerCase() === "text/html" ? node : null;
 }
 
-// The report for `day` (it arrives about 6am the next morning).
-export async function fetchAvsReport(day: string): Promise<AvsVehicleDay[] | null> {
+// The reports covering `from`..`to` (each arrives about 6am the next
+// morning), as each day's vehicles and trips - one email connection.
+export async function fetchAvsReports(from: string, to: string): Promise<Map<string, AvsVehicleDay[]>> {
   const user = process.env.GMAIL_USER;
   const pass = process.env.GMAIL_APP_PASSWORD;
   if (!user || !pass) throw new Error("Email isn't set up on the Hub (GMAIL_USER / GMAIL_APP_PASSWORD).");
+  const byDay = new Map<string, AvsVehicleDay[]>();
   const client = new ImapFlow({ host: "imap.gmail.com", port: 993, secure: true, auth: { user, pass }, logger: false });
   await client.connect();
   try {
     const lock = await client.getMailboxLock("[Gmail]/All Mail");
     try {
       const uids = await client.search(
-        { gmraw: `subject:"Daily Activity Report" "AVS GPS TRACKING" after:${gmailDate(day)} before:${gmailDate(addDays(day, 3))}` },
+        { gmraw: `subject:"Daily Activity Report" "AVS GPS TRACKING" after:${gmailDate(from)} before:${gmailDate(addDays(to, 3))}` },
         { uid: true },
       );
-      if (!uids || !uids.length) return null;
+      if (!uids || !uids.length) return byDay;
       const messages = await client.fetchAll(uids, { bodyStructure: true, uid: true }, { uid: true });
       for (const msg of messages) {
         const part = htmlPart(msg.bodyStructure);
@@ -65,14 +67,19 @@ export async function fetchAvsReport(day: string): Promise<AvsVehicleDay[] | nul
         if (!("content" in dl) || !dl.content) continue;
         const chunks: Buffer[] = [];
         for await (const chunk of dl.content) chunks.push(Buffer.from(chunk));
-        const vehicles = parseAvsDailyReport(Buffer.concat(chunks).toString("utf8"));
-        // Only the report covering this day.
-        const forDay = vehicles
-          .map((v) => ({ ...v, trips: v.trips.filter((t) => t.startLocal.startsWith(day)) }))
-          .filter((v) => v.trips.length);
-        if (forDay.length) return forDay;
+        for (const v of parseAvsDailyReport(Buffer.concat(chunks).toString("utf8"))) {
+          for (const t of v.trips) {
+            const day = t.startLocal.slice(0, 10);
+            if (day < from || day > to) continue;
+            const list = byDay.get(day) ?? [];
+            let entry = list.find((x) => x.plate === v.plate);
+            if (!entry) list.push((entry = { plate: v.plate, trips: [] }));
+            if (!entry.trips.some((x) => x.startLocal === t.startLocal)) entry.trips.push(t);
+            byDay.set(day, list);
+          }
+        }
       }
-      return null;
+      return byDay;
     } finally {
       lock.release();
     }
@@ -122,13 +129,13 @@ async function rememberedMap(db: Db) {
 
 // Read the report for `day` and store each followed vehicle's trips and
 // stops. Re-running replaces that day, keeping any site picked by hand.
-export async function importAvsDay(day: string, db: Db = createAdminClient()) {
+export async function importAvsDay(day: string, db: Db = createAdminClient(), preloaded?: Map<string, AvsVehicleDay[]>) {
   const { data: vehicles } = await db.from("avs_vehicles").select("plate").eq("is_active", true).returns<{ plate: string }[]>();
   const plates = new Set((vehicles ?? []).map((v) => v.plate.toUpperCase()));
   if (!plates.size) return { day, skipped: "No vehicles to follow" };
 
-  const report = await fetchAvsReport(day);
-  if (!report) return { day, skipped: "No AVS report found" };
+  const report = (preloaded ?? (await fetchAvsReports(day, day))).get(day);
+  if (!report?.length) return { day, skipped: "No AVS report found" };
 
   const [sites, remembered] = await Promise.all([loadSites(db), rememberedMap(db)]);
   const result: Record<string, { trips: number; stops: number }> = {};
