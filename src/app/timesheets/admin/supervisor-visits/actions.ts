@@ -4,6 +4,7 @@
 // every stop at that address from now on), and read a day's AVS report again.
 // Admins only.
 import { revalidatePath } from 'next/cache'
+import { redirect } from 'next/navigation'
 import { requireAdmin } from '@/lib/timesheets/authGuards'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { addDays, nzTodayDateString } from '@/lib/timesheets/formatNZ'
@@ -43,16 +44,28 @@ export async function setVisitSite(formData: FormData) {
   revalidatePath(PATH)
 }
 
-// Read the AVS reports again for a week (Mon-Sun, up to yesterday).
+// Read the AVS reports again for a week (Mon-Sun, up to yesterday), and
+// say how each day went.
 export async function reimportWeek(formData: FormData) {
   await requireAdmin()
   const monday = str(formData, 'monday')
   if (!/^\d{4}-\d{2}-\d{2}$/.test(monday)) return
   const today = nzTodayDateString()
+  const notes: string[] = []
   for (let i = 0; i < 7; i++) {
     const day = addDays(monday, i)
     if (day >= today) break
-    await importAvsDay(day)
+    try {
+      const r = await importAvsDay(day)
+      if ('skipped' in r) notes.push(`${day.slice(8, 10)}/${day.slice(5, 7)}: ${r.skipped}`)
+      else {
+        const v = Object.entries(r.vehicles ?? {})
+        notes.push(`${day.slice(8, 10)}/${day.slice(5, 7)}: ${v.length ? v.map(([p, c]) => `${p} ${c.trips} trips, ${c.stops} stops`).join('; ') : 'tracked vehicle not in the report'}`)
+      }
+    } catch (e) {
+      notes.push(`${day.slice(8, 10)}/${day.slice(5, 7)}: ${e instanceof Error ? e.message : 'failed'}`)
+    }
   }
   revalidatePath(PATH)
+  redirect(`${PATH}?week=${addDays(monday, 6)}&msg=${encodeURIComponent(notes.join(' · ') || 'Nothing to read yet this week')}`)
 }

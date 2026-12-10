@@ -23,9 +23,9 @@ const MATCH_LABEL: Record<string, string> = {
 }
 const h = (n: number) => (n > 0.004 ? n.toFixed(2) : '-')
 
-export default async function SupervisorVisitsPage({ searchParams }: { searchParams: Promise<{ week?: string; plate?: string }> }) {
+export default async function SupervisorVisitsPage({ searchParams }: { searchParams: Promise<{ week?: string; plate?: string; msg?: string }> }) {
   await requireAdmin()
-  const { week: asked, plate: askedPlate } = await searchParams
+  const { week: asked, plate: askedPlate, msg } = await searchParams
   const today = nzTodayDateString()
   const dow = new Date(`${today}T00:00:00Z`).getUTCDay()
   const thisSunday = addDays(today, dow === 0 ? 0 : 7 - dow)
@@ -96,6 +96,8 @@ export default async function SupervisorVisitsPage({ searchParams }: { searchPar
           <button className="rounded-full border border-black/20 px-3 py-1 hover:bg-black/5">Read this week&apos;s AVS reports again</button>
         </form>
       </div>
+
+      {msg && <p className="rounded-lg bg-black/5 p-3 text-sm">AVS reports read - {msg}</p>}
 
       <section className="overflow-x-auto rounded-lg border border-black/10 bg-white p-4">
         <table className="w-full text-sm">

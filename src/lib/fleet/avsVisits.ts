@@ -53,7 +53,7 @@ export async function fetchAvsReport(day: string): Promise<AvsVehicleDay[] | nul
     const lock = await client.getMailboxLock("[Gmail]/All Mail");
     try {
       const uids = await client.search(
-        { gmraw: `from:avstrackingcom@gmail.com subject:"Daily Activity Report" after:${gmailDate(day)} before:${gmailDate(addDays(day, 3))}` },
+        { gmraw: `subject:"Daily Activity Report" "AVS GPS TRACKING" after:${gmailDate(day)} before:${gmailDate(addDays(day, 3))}` },
         { uid: true },
       );
       if (!uids || !uids.length) return null;
