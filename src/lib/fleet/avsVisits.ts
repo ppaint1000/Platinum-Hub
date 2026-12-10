@@ -62,8 +62,9 @@ export async function fetchAvsReports(from: string, to: string): Promise<Map<str
       const messages = await client.fetchAll(uids, { bodyStructure: true, uid: true }, { uid: true });
       for (const msg of messages) {
         const part = htmlPart(msg.bodyStructure);
-        if (!part?.part) continue;
-        const dl = await client.download(String(msg.uid), part.part, { uid: true });
+        if (!part) continue;
+        // A plain HTML email (not multipart) has no part number: its body is part "1".
+        const dl = await client.download(String(msg.uid), part.part ?? "1", { uid: true });
         if (!("content" in dl) || !dl.content) continue;
         const chunks: Buffer[] = [];
         for await (const chunk of dl.content) chunks.push(Buffer.from(chunk));
