@@ -130,11 +130,13 @@ export function matchSite(
   if (SUPPLIERS.test(norm)) return { siteId: null, match: "ignored" };
   const k = streetKey(address);
   if (!k) return { siteId: null, match: "none" };
-  let atAddress = sites.filter((s) => s.address && sameStreetAddress(k, streetKey(s.address)));
+  // A site's address, or its name when that is an address ("651 Whangaparaoa Rd Stanmore Bay").
+  const siteKey = (s: SiteLite) => (s.address ? streetKey(s.address) : null) ?? streetKey(s.name);
+  let atAddress = sites.filter((s) => sameStreetAddress(k, siteKey(s)));
   // GPS often puts the vehicle a few doors along: same street, number within 20.
   if (!atAddress.length) {
     atAddress = sites.filter((s) => {
-      const sk = s.address ? streetKey(s.address) : null;
+      const sk = siteKey(s);
       return !!sk && sk.street === k.street && Math.abs(sk.from - k.from) <= 20;
     });
   }
