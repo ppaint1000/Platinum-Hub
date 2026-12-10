@@ -8,7 +8,7 @@ import { redirect } from 'next/navigation'
 import { requireAdmin } from '@/lib/timesheets/authGuards'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { addDays, nzTodayDateString } from '@/lib/timesheets/formatNZ'
-import { fetchAvsReports, importAvsDay } from '@/lib/fleet/avsVisits'
+import { avsReadStats, fetchAvsReports, importAvsDay } from '@/lib/fleet/avsVisits'
 
 const PATH = '/timesheets/admin/supervisor-visits'
 const str = (f: FormData, k: string) => {
@@ -73,6 +73,7 @@ export async function reimportWeek(formData: FormData) {
       notes.push(`${day.slice(8, 10)}/${day.slice(5, 7)}: ${e instanceof Error ? e.message : 'failed'}`)
     }
   }
+  notes.push(`(${avsReadStats.emails} report emails found, ${avsReadStats.html} read, ${avsReadStats.vehicles} vehicle tables)`)
   revalidatePath(PATH)
   redirect(`${PATH}?week=${addDays(monday, 6)}&msg=${encodeURIComponent(notes.join(' · ') || 'Nothing to read yet this week')}`)
 }

@@ -44,7 +44,14 @@ function htmlPart(node: MessageStructureObject | undefined): MessageStructureObj
 
 // The reports covering `from`..`to` (each arrives about 6am the next
 // morning), as each day's vehicles and trips - one email connection.
+// What the last read found, for the page's message.
+export const avsReadStats = { emails: 0, html: 0, vehicles: 0, mailbox: "" };
+
 export async function fetchAvsReports(from: string, to: string): Promise<Map<string, AvsVehicleDay[]>> {
+  avsReadStats.emails = 0;
+  avsReadStats.html = 0;
+  avsReadStats.vehicles = 0;
+  avsReadStats.mailbox = process.env.GMAIL_USER ?? "";
   const user = process.env.GMAIL_USER;
   const pass = process.env.GMAIL_APP_PASSWORD;
   if (!user || !pass) throw new Error("Email isn't set up on the Hub (GMAIL_USER / GMAIL_APP_PASSWORD).");
@@ -59,16 +66,20 @@ export async function fetchAvsReports(from: string, to: string): Promise<Map<str
         { uid: true },
       );
       if (!uids || !uids.length) return byDay;
+      avsReadStats.emails = uids.length;
       const messages = await client.fetchAll(uids, { bodyStructure: true, uid: true }, { uid: true });
       for (const msg of messages) {
         const part = htmlPart(msg.bodyStructure);
         if (!part) continue;
+        avsReadStats.html++;
         // A plain HTML email (not multipart) has no part number: its body is part "1".
         const dl = await client.download(String(msg.uid), part.part ?? "1", { uid: true });
         if (!("content" in dl) || !dl.content) continue;
         const chunks: Buffer[] = [];
         for await (const chunk of dl.content) chunks.push(Buffer.from(chunk));
-        for (const v of parseAvsDailyReport(Buffer.concat(chunks).toString("utf8"))) {
+        const parsed = parseAvsDailyReport(Buffer.concat(chunks).toString("utf8"));
+        avsReadStats.vehicles += parsed.length;
+        for (const v of parsed) {
           for (const t of v.trips) {
             const day = t.startLocal.slice(0, 10);
             if (day < from || day > to) continue;
