@@ -39,7 +39,11 @@ export default async function XeroBillsPage() {
           <Link href="/jobs/order-numbers" className="font-semibold text-accent hover:underline">
             Log an order
           </Link>
-          ). Bills from {new Date("2026-10-13").toLocaleDateString("en-NZ")} on.
+          ). Bills from {new Date("2026-10-13").toLocaleDateString("en-NZ")} on. Resene credits (minus drafts) are handled on{" "}
+          <Link href="/jobs/xero-credits" className="font-semibold text-accent hover:underline">
+            Xero credits
+          </Link>
+          .
         </p>
         <div className="mt-3">
           <CheckXeroButton />

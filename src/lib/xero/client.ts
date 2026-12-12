@@ -16,8 +16,11 @@ const PAYROLL_NZ = 'https://api.xero.com/payroll.xro/2.0'
 // and approved variations as draft invoices (write - drafts only).
 // accounting.contacts.read: find the customer for a variation invoice.
 // files: tidy suppliers' email logos out of the Documents inbox.
+// accounting.attachments: copy Resene's credit PDF from the draft bill onto
+// the supplier credit note (credit notes and allocations themselves come
+// under accounting.invoices).
 export const XERO_SCOPES =
-  'openid profile email offline_access payroll.employees.read payroll.timesheets payroll.settings.read accounting.invoices accounting.contacts.read files'
+  'openid profile email offline_access payroll.employees.read payroll.timesheets payroll.settings.read accounting.invoices accounting.contacts.read accounting.attachments files'
 
 // The Files API (Xero's Documents / Files). Throws MISSING_FILES_PERMISSION
 // when the connection was made before 'files' was added - reconnect to fix.
@@ -48,15 +51,24 @@ export async function filesApi<T>(path: string, init: { method?: string; body?: 
   return json as T
 }
 
-// Accounting API writes (variation draft invoices).
-export async function accountingPost<T>(path: string, body: unknown): Promise<T> {
+// Accounting API writes (variation draft invoices, supplier credit notes).
+// POST updates (or creates), PUT creates. A 429 waits as long as Xero asks
+// (up to 20s) and tries once more, as filesApi does.
+async function accountingWrite<T>(method: 'POST' | 'PUT', path: string, body: unknown): Promise<T> {
   const { token, tenantId } = await accessToken()
-  const res = await fetch(`https://api.xero.com/api.xro/2.0${path}`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Xero-Tenant-Id': tenantId, Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    cache: 'no-store',
-  })
+  const send = () =>
+    fetch(`https://api.xero.com/api.xro/2.0${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${token}`, 'Xero-Tenant-Id': tenantId, Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      cache: 'no-store',
+    })
+  let res = await send()
+  if (res.status === 429) {
+    const wait = Math.min(Number(res.headers.get('Retry-After') ?? 5) || 5, 20)
+    await new Promise((r) => setTimeout(r, wait * 1000))
+    res = await send()
+  }
   const json = await res.json().catch(() => null)
   if (res.status === 401 || res.status === 403) throw new Error('MISSING_INVOICE_PERMISSION')
   if (!res.ok) {
@@ -64,6 +76,38 @@ export async function accountingPost<T>(path: string, body: unknown): Promise<T>
     throw new Error(j?.Elements?.[0]?.ValidationErrors?.map((v) => v.Message).join('; ') || j?.Message || `Xero error ${res.status}`)
   }
   return json as T
+}
+
+export const accountingPost = <T>(path: string, body: unknown) => accountingWrite<T>('POST', path, body)
+export const accountingPut = <T>(path: string, body: unknown) => accountingWrite<T>('PUT', path, body)
+
+// Attachments (accounting.attachments): download one as bytes, or upload
+// bytes onto a transaction. Throws MISSING_ATTACHMENT_PERMISSION when the
+// connection was made before the scope was added - reconnect to fix.
+export async function accountingDownload(path: string): Promise<Uint8Array> {
+  const { token, tenantId } = await accessToken()
+  const res = await fetch(`https://api.xero.com/api.xro/2.0${path}`, {
+    headers: { Authorization: `Bearer ${token}`, 'Xero-Tenant-Id': tenantId, Accept: 'application/octet-stream' },
+    cache: 'no-store',
+  })
+  if (res.status === 401 || res.status === 403) throw new Error('MISSING_ATTACHMENT_PERMISSION')
+  if (!res.ok) throw new Error(`Could not download the attachment (Xero error ${res.status}).`)
+  return new Uint8Array(await res.arrayBuffer())
+}
+
+export async function accountingUpload(path: string, bytes: Uint8Array, mimeType: string): Promise<void> {
+  const { token, tenantId } = await accessToken()
+  const res = await fetch(`https://api.xero.com/api.xro/2.0${path}`, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${token}`, 'Xero-Tenant-Id': tenantId, Accept: 'application/json', 'Content-Type': mimeType },
+    body: new Blob([bytes as BlobPart], { type: mimeType }),
+    cache: 'no-store',
+  })
+  if (res.status === 401 || res.status === 403) throw new Error('MISSING_ATTACHMENT_PERMISSION')
+  if (!res.ok) {
+    const json = await res.json().catch(() => null)
+    throw new Error(problemText(json, res.status))
+  }
 }
 
 export type XeroConnection = {

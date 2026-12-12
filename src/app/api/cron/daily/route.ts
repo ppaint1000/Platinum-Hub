@@ -6,6 +6,7 @@ import { emailMonthlyReport, shiftMonth } from '@/lib/reports/monthlyReport'
 import { nzTodayDateString } from '@/lib/timesheets/formatNZ'
 import { syncXeroInvoices } from '@/lib/xero/invoices'
 import { syncXeroBills } from '@/lib/xero/bills'
+import { syncReseneCredits } from '@/lib/xero/credits'
 import { tidyXeroDocuments } from '@/lib/xero/documents'
 import { sendRucAlerts } from '@/lib/fleet/rucAlerts'
 import { autoSendTimesheets, weeklyBudgetTrend } from '@/lib/automation/weekly'
@@ -46,6 +47,9 @@ export async function POST(request: NextRequest) {
     }
   }
   await safely('xeroInvoices', syncXeroInvoices)
+  // Resene's minus drafts -> supplier credit notes (dry run until switched
+  // to live on Jobs -> Xero credits) - before bills, so allocations show.
+  await safely('reseneCredits', syncReseneCredits)
   await safely('xeroBills', syncXeroBills)
   // Suppliers' email logos out of Xero's Documents inbox.
   await safely('xeroDocuments', tidyXeroDocuments)
