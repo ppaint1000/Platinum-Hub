@@ -256,8 +256,12 @@ export async function syncReseneCredits(): Promise<CreditsResult> {
         try {
           pdf = await readPdf(d.InvoiceID)
         } catch (e) {
-          if (problem(e).includes('Reconnect')) throw e
-          pdfNote = `Couldn't read the PDF: ${problem(e)}`
+          // No attachments permission yet: live stops (the PDF must go on the
+          // credit note); a dry run carries on with what's on the draft.
+          if (problem(e).includes('Reconnect') && live) throw e
+          pdfNote = problem(e).includes('Reconnect')
+            ? "Couldn't read the PDF yet - reconnect Xero (Timesheets -> Admin -> Xero) so the Hub can read and attach Resene's PDFs."
+            : `Couldn't read the PDF: ${problem(e)}`
         }
       }
       const pdfText = pdf?.text ?? ''
