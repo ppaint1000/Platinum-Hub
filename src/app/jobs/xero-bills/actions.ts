@@ -20,9 +20,12 @@ export async function linkBillAction(xeroBillId: string, jobId: string | null, r
   await admin();
   await linkUnmatchedBill(xeroBillId, jobId);
   if (jobId && rememberOrder?.trim()) {
-    await createAdminClient()
-      .from("job_order_numbers")
-      .upsert({ order_number: rememberOrder.trim(), job_id: jobId }, { onConflict: "order_number", ignoreDuplicates: true });
+    const db = createAdminClient();
+    const n = rememberOrder.trim();
+    await db.from("job_order_numbers").upsert({ order_number: n, job_id: jobId }, { onConflict: "order_number", ignoreDuplicates: true });
+    // Show the bill under that order (unless the number was already another job's).
+    const { data: order } = await db.from("job_order_numbers").select("job_id").eq("order_number", n).maybeSingle();
+    if (order?.job_id === jobId) await db.from("job_actual_costs").update({ order_number: n }).eq("xero_bill_id", xeroBillId);
   }
   refresh();
   return {};

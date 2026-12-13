@@ -86,6 +86,8 @@ export async function sendClockReminders(kind: ReminderKind, origin: string, opt
     .eq("is_active", true)
     .is("deleted_at", null)
     .neq("role", "admin")
+    // Shifts added from their timesheet - nothing to remind them about.
+    .eq("no_clock", false)
     .returns<{ id: string; full_name: string; email: string | null }[]>();
 
   const away = new Set((absences ?? []).map((a) => a.user_id as string));

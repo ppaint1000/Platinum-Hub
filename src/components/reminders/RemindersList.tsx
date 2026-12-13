@@ -9,6 +9,7 @@ import { Plus } from "lucide-react";
 import {
   addReminderAction,
   changeReminderDateAction,
+  deleteReminderAction,
   saveReminderSettingsAction,
   setReminderStatusAction,
   type ReminderInput,
@@ -182,6 +183,17 @@ export function RemindersList({
                         {(r.status === "done" || r.status === "cancelled") && (
                           <span className="text-xs text-[#5B6472]">{r.status === "done" ? "Done" : "Cancelled"}</span>
                         )}
+                        <button
+                          type="button"
+                          disabled={pending}
+                          onClick={() => {
+                            if (window.confirm(`Delete this ${KIND[r.kind].label.toLowerCase()} reminder for ${r.client?.name ?? "this client"}? This can't be undone.`))
+                              act(() => deleteReminderAction(r.id));
+                          }}
+                          className="rounded-lg border border-[#F3C9C9] px-2.5 py-1 text-xs font-semibold text-[#B91C1C] hover:bg-[#FDECEC]"
+                        >
+                          Delete
+                        </button>
                       </span>
                     </li>
                   ))}

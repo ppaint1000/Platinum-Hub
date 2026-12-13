@@ -7,7 +7,9 @@
 // Never throws.
 import { createAdminClient } from "@/lib/supabase/admin";
 import { sendEmail } from "@/lib/email/mailer";
+import { CUSTOMER_EMAILS_ON } from "@/lib/email/customerEmailsSwitch";
 import { SITE_URL } from "@/lib/timesheets/siteUrl";
+import { addDays, nzTodayDateString } from "@/lib/timesheets/formatNZ";
 
 export type DripTrigger = "request_created" | "proposal_sent" | "job_paid" | "job_lost";
 
@@ -68,6 +70,7 @@ export async function enrolDrip(input: {
   proposalId?: string | null;
   jobId?: string | null;
 }): Promise<void> {
+  if (!CUSTOMER_EMAILS_ON) return;
   try {
     const email = input.email?.trim();
     if (!email || !email.includes("@")) return;
@@ -284,6 +287,7 @@ export async function runDrips(): Promise<void> {
   lastRun = Date.now();
   try {
     const admin = createAdminClient();
+    if (!CUSTOMER_EMAILS_ON) return;
     const { data: settings } = await admin.from("drip_settings").select("paused").maybeSingle<{ paused: boolean }>();
     if (!settings || settings.paused) return;
 
@@ -299,7 +303,7 @@ export async function runDrips(): Promise<void> {
         .from("jobs")
         .select("id, client:clients(id, name, email)")
         .eq("status", "lost")
-        .gte("lost_at", weekAgo.slice(0, 10))
+        .gte("lost_at", addDays(nzTodayDateString(), -7))
         .returns<{ id: string; client: { id: string; name: string; email: string | null } | null }[]>(),
     ]);
     for (const j of paid ?? []) await enrolDrip({ trigger: "job_paid", email: j.client?.email, name: j.client?.name, clientId: j.client?.id, jobId: j.id });

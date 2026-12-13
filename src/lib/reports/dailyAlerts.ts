@@ -5,7 +5,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { sendEmail } from "@/lib/email/mailer";
 import { notificationRecipients } from "@/lib/notifications/recipients";
-import { addDays, mondayOf, nzDateKey, nzTimeString, nzTodayDateString } from "@/lib/timesheets/formatNZ";
+import { addDays, mondayOf, nzDateKey, nzTimeString, nzTodayDateString, nzDayStartUtcIso } from "@/lib/timesheets/formatNZ";
 import { fetchVariations, LIVE_STATUSES, variationTotals, groupBy } from "@/lib/jobs/jobFinance";
 
 type Alert = { key: string; title: string; detail: string; link: string };
@@ -19,10 +19,10 @@ async function findAlerts(origin: string): Promise<Alert[]> {
   const alerts: Alert[] = [];
 
   const [{ data: requests }, { data: jobs }, { data: openShifts }] = await Promise.all([
-    db.from("requests").select("created_at").gte("created_at", `${weekAgo}T00:00:00Z`),
+    db.from("requests").select("created_at").gte("created_at", nzDayStartUtcIso(weekAgo)),
     db
       .from("jobs")
-      .select("id, job_number, name, status, quoted_at, won_at, lost_at, completed_at, quoted_sell_total")
+      .select("id, job_number, name, status, quoted_at, won_at, lost_at, completed_at, quoted_sell_total, archived_at")
       .returns<
         {
           id: string;
@@ -34,6 +34,7 @@ async function findAlerts(origin: string): Promise<Alert[]> {
           lost_at: string | null;
           completed_at: string | null;
           quoted_sell_total: number | null;
+          archived_at: string | null;
         }[]
       >(),
     db
@@ -99,7 +100,7 @@ async function findAlerts(origin: string): Promise<Alert[]> {
   }
 
   // 4. Finished but not invoiced after a week.
-  for (const j of all.filter((j) => j.status === "complete" && j.completed_at && j.completed_at.slice(0, 10) <= weekAgo)) {
+  for (const j of all.filter((j) => j.status === "complete" && !j.archived_at && j.completed_at && j.completed_at.slice(0, 10) <= weekAgo)) {
     alerts.push({
       key: `not_invoiced:${j.id}`,
       title: `Finished a week ago, not invoiced: ${label(j)}`,

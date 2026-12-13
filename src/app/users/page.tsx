@@ -29,7 +29,7 @@ export default async function UsersPage() {
     supabase
       .from("profiles")
       .select(
-        "id, full_name, email, role, is_active, staff_type_id, allow_multiple_devices, user_app_access(timesheets, fleet, orders, jobs, sales, sales_authority, default_app, measures, costing, production, schedule, safety, invoices, order_log)"
+        "id, full_name, email, role, is_active, staff_type_id, allow_multiple_devices, no_clock, user_app_access(timesheets, fleet, orders, jobs, sales, sales_authority, default_app, measures, costing, production, schedule, safety, invoices, order_log)"
       )
       .is("deleted_at", null)
       .order("is_active", { ascending: false })

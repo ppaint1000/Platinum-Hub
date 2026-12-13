@@ -37,6 +37,15 @@ export async function setReminderStatusAction(id: string, status: "pending" | "d
   return {};
 }
 
+// Removes the reminder completely (not just cancelled).
+export async function deleteReminderAction(id: string): Promise<{ error?: string }> {
+  const supabase = await requireAdmin();
+  const { error } = await supabase.from("client_reminders").delete().eq("id", id);
+  if (error) return { error: error.message };
+  revalidatePath("/reminders");
+  return {};
+}
+
 export async function changeReminderDateAction(id: string, dueOn: string): Promise<{ error?: string }> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dueOn)) return { error: "Choose the date." };
   const supabase = await requireAdmin();

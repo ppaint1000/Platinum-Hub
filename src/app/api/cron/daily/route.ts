@@ -3,7 +3,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { isWorkingDay } from '@/lib/timesheets/email/clockReminders'
 import { sendDailyAlerts } from '@/lib/reports/dailyAlerts'
 import { emailMonthlyReport, shiftMonth } from '@/lib/reports/monthlyReport'
-import { nzTodayDateString } from '@/lib/timesheets/formatNZ'
+import { addDays, nzTodayDateString } from '@/lib/timesheets/formatNZ'
 import { syncXeroInvoices } from '@/lib/xero/invoices'
 import { syncXeroBills } from '@/lib/xero/bills'
 import { syncReseneCredits } from '@/lib/xero/credits'
@@ -12,6 +12,9 @@ import { sendRucAlerts } from '@/lib/fleet/rucAlerts'
 import { autoSendTimesheets, weeklyBudgetTrend } from '@/lib/automation/weekly'
 import { fillMissingBudgets } from '@/lib/quotes/costingBudget'
 import { sendTrainingExpiryAlerts } from '@/lib/safety/training'
+import { sendLadderInspectionAlerts } from '@/lib/safety/ladders'
+import { safeEqual } from '@/lib/security/safeEqual'
+import { importAvsDay } from '@/lib/fleet/avsVisits'
 
 // Called by Supabase's scheduler (supabase/marketing_and_alerts.sql) at 7am
 // NZ time: the daily alerts on working days, and on the 1st last month's
@@ -26,7 +29,7 @@ export async function POST(request: NextRequest) {
   const db = createAdminClient()
   const provided = request.headers.get('x-cron-token')
   const { data } = await db.from('app_cron_tokens').select('token').eq('name', 'hub_cron').maybeSingle()
-  if (!data?.token || !provided || provided !== data.token) {
+  if (!safeEqual(provided, data?.token)) {
     return NextResponse.json({ error: 'Not authorized' }, { status: 401 })
   }
 
@@ -57,8 +60,12 @@ export async function POST(request: NextRequest) {
   await safely('rucAlerts', () => sendRucAlerts(origin))
   // Training (Health & safety) due within 30 days, or expired.
   await safely('trainingExpiry', () => sendTrainingExpiryAlerts(origin))
+  // Ladders overdue for inspection, never inspected, or tagged out.
+  await safely('ladderInspections', () => sendLadderInspectionAlerts(origin))
   // Won jobs priced in Costing with no budget yet get the costing's cost figures.
   await safely('budgetsFromCosting', () => fillMissingBudgets(db))
+  // Yesterday's AVS tracker stops for the supervisor's vehicle (Supervisor Visits).
+  await safely('avsVisits', () => importAvsDay(addDays(today, -1), db))
 
   // Mondays: last week's timesheets to Xero, and the budget trend - once.
   const isMonday = new Date(`${today}T00:00:00Z`).getUTCDay() === 1

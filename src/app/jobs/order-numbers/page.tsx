@@ -6,14 +6,24 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { canLogOrders } from "./access";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { OrderNumberForm, RemoveOrderNumber } from "./order-form";
+import { OrderNumberForm, RemoveOrderNumber, JobFilter } from "./order-form";
 import { byRecentClockIn, latestClockInByJob } from "@/lib/jobs/recentClockIns";
+import { billedAgainstOrders, orderKey } from "@/lib/orders/billed";
+import { BilledLines } from "@/components/orders/BilledLines";
+import { fmtDate } from "@/lib/orders/format";
 
-export default async function OrderNumbersPage() {
+export default async function OrderNumbersPage({ searchParams }: { searchParams: Promise<{ job?: string }> }) {
   const access = await canLogOrders();
   if (!access.ok) redirect("/hub");
+  // ?job=<id> shows just that job's orders (all of them, not only the latest 40).
+  const { job: filterJobId } = await searchParams;
   const db = createAdminClient();
-  const [{ data: jobs }, { data: recent }, latest] = await Promise.all([
+  let recentQuery = db
+    .from("job_order_numbers")
+    .select("id, order_number, created_at, job_id, jobs(job_number, name)")
+    .order("created_at", { ascending: false });
+  recentQuery = filterJobId ? recentQuery.eq("job_id", filterJobId) : recentQuery.limit(40);
+  const [{ data: jobs }, { data: recent }, { data: loggedJobIds }, latest] = await Promise.all([
     db
       .from("jobs")
       .select("id, job_number, name, status, client:clients(name)")
@@ -21,15 +31,17 @@ export default async function OrderNumbersPage() {
       .in("status", ["won", "scheduled", "in_progress", "complete", "invoiced", "paid"])
       .order("job_number", { ascending: false })
       .returns<{ id: string; job_number: string | null; name: string; status: string; client: { name: string } | null }[]>(),
-    db
-      .from("job_order_numbers")
-      .select("id, order_number, created_at, jobs(job_number, name)")
-      .order("created_at", { ascending: false })
-      .limit(40),
+    recentQuery,
+    // Jobs with at least one logged order - the filter's choices.
+    db.from("job_order_numbers").select("job_id"),
     latestClockInByJob(),
   ]);
+  // What's come in against each order (Xero bills, uploaded invoices).
+  const billed = await billedAgainstOrders((recent ?? []).map((r) => r.order_number as string));
   // The jobs crews clocked in to most recently first.
   const jobOptions = byRecentClockIn(jobs ?? [], latest).map((j) => ({ id: j.id, label: `${j.job_number ?? ""} ${j.name}${j.client?.name ? ` (${j.client.name})` : ""}`.trim() }));
+  const withOrders = new Set((loggedJobIds ?? []).map((r) => r.job_id as string));
+  const filterOptions = jobOptions.filter((j) => withOrders.has(j.id) || j.id === filterJobId);
 
   return (
     <div className="mx-auto w-full max-w-2xl p-4 sm:p-8">
@@ -45,20 +57,42 @@ export default async function OrderNumbersPage() {
       </p>
       <OrderNumberForm jobOptions={jobOptions} />
 
-      <h2 className="mb-2 mt-10 text-sm font-semibold uppercase tracking-wide text-ink-faint">Recently logged</h2>
+      <div className="mb-2 mt-10 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold uppercase tracking-wide text-ink-faint">{filterJobId ? "Orders for this job" : "Recently logged"}</h2>
+        <JobFilter jobOptions={filterOptions} value={filterJobId ?? ""} />
+      </div>
       {(recent ?? []).length === 0 ? (
-        <p className="text-sm text-ink-soft">No orders logged yet.</p>
+        <p className="text-sm text-ink-soft">{filterJobId ? "No orders logged against this job." : "No orders logged yet."}</p>
       ) : (
         <ul className="divide-y divide-line rounded-md border border-line bg-paper-raised text-sm">
           {(recent ?? []).map((r) => {
             const j = (Array.isArray(r.jobs) ? r.jobs[0] : r.jobs) as { job_number: string | null; name: string } | null;
             return (
-              <li key={r.id as string} className="flex items-center justify-between gap-3 px-3 py-2">
-                <span>
-                  <span className="font-mono font-semibold">{r.order_number as string}</span>
-                  <span className="text-ink-soft"> → {j ? `${j.job_number ?? ""} ${j.name}` : "—"}</span>
-                </span>
-                <RemoveOrderNumber id={r.id as string} />
+              <li key={r.id as string} className="px-3 py-2">
+                <div className="flex items-center justify-between gap-3">
+                  <span>
+                    <span className="font-mono font-semibold">{r.order_number as string}</span>
+                    <span className="text-ink-soft">
+                      {" → "}
+                      {j ? (
+                        access.admin ? (
+                          <Link href={`/jobs/${r.job_id as string}`} className="hover:text-ink hover:underline">
+                            {`${j.job_number ?? ""} ${j.name}`}
+                          </Link>
+                        ) : (
+                          `${j.job_number ?? ""} ${j.name}`
+                        )
+                      ) : (
+                        "—"
+                      )}
+                    </span>
+                    <span className="text-xs text-ink-faint"> · logged {fmtDate(new Date(r.created_at as string).toLocaleDateString("en-CA", { timeZone: "Pacific/Auckland" }))}</span>
+                  </span>
+                  <RemoveOrderNumber id={r.id as string} />
+                </div>
+                <div className="mt-1 pl-1">
+                  <BilledLines lines={billed.get(orderKey(r.order_number as string))} />
+                </div>
               </li>
             );
           })}

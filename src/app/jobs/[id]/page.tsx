@@ -8,6 +8,11 @@ import { JobHealth, type HealthItem } from "@/components/jobs/JobHealth";
 import { jobMargin } from "@/lib/jobs/margin";
 import { fetchClaims, fetchVariations, money, variationTotals } from "@/lib/jobs/jobFinance";
 import type { JobStatus } from "@/lib/jobs/status";
+import { formatNZDay, nzDateKey, nzDayStartUtcIso, nzTodayDateString } from "@/lib/timesheets/formatNZ";
+import { OnSiteNow, type OnSitePerson } from "@/components/jobs/OnSiteNow";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { billedAgainstOrders, orderKey } from "@/lib/orders/billed";
+import { BilledLines } from "@/components/orders/BilledLines";
 
 type JobRow = {
   id: string;
@@ -37,7 +42,7 @@ const GREEN = "#15803D";
 const BLUE = "#1F4E8C";
 
 const nzDate = (d: string | null) =>
-  d ? new Date(d.length === 10 ? `${d}T00:00:00` : d).toLocaleDateString("en-NZ", { day: "numeric", month: "short", year: "numeric" }) : "—";
+  d ? formatNZDay(d, { day: "numeric", month: "short", year: "numeric" }) : "—";
 
 function Card({ title, action, children, className = "" }: { title: string; action?: React.ReactNode; children: React.ReactNode; className?: string }) {
   return (
@@ -95,7 +100,7 @@ export default async function JobOverviewPage({ params }: { params: Promise<{ id
   const { id } = await params;
   const supabase = await requireAppAccess("jobs");
 
-  const [{ data: job }, { data: budgetRows }, { data: totals }, { data: sites }, { data: bookings }, { data: hoursWaiting }, variations, claims] =
+  const [{ data: job }, { data: budgetRows }, { data: totals }, { data: sites }, { data: bookings }, { data: hoursWaiting }, variations, claims, { data: supervisionRows }] =
     await Promise.all([
       supabase
         .from("jobs")
@@ -111,7 +116,7 @@ export default async function JobOverviewPage({ params }: { params: Promise<{ id
         .order("sort_order")
         .returns<BudgetRow[]>(),
       supabase.from("job_totals").select("actual_total, hours_actual").eq("job_id", id).maybeSingle<{ actual_total: number; hours_actual: number }>(),
-      supabase.from("sites").select("name, address").eq("job_id", id).returns<{ name: string; address: string | null }[]>(),
+      supabase.from("sites").select("id, name, address").eq("job_id", id).returns<{ id: string; name: string; address: string | null }[]>(),
       supabase
         .from("job_bookings")
         .select("id, start_date, end_date, crew, notes")
@@ -121,9 +126,75 @@ export default async function JobOverviewPage({ params }: { params: Promise<{ id
       supabase.rpc("job_hours_pending", { p_job_id: id }),
       fetchVariations(supabase, [id]),
       fetchClaims(supabase, [id]),
+      // Supervisors' time here (supabase/job_supervision.sql) - costed on its
+      // own, never in Hours, Labour or the margin.
+      supabase.rpc("job_supervision", { p_job_id: id }),
     ]);
+  const supervision = ((supervisionRows ?? []) as { amount: number; hours: number; missing_rate: boolean }[])[0] ?? null;
 
   if (!job) return null;
+
+  // Orders placed for this job: order book numbers (Log an order) and orders
+  // made in the Orders app, with what's been billed against each. Service
+  // role - order numbers are admin-only by RLS, and this page is already
+  // limited to Jobs users.
+  const admin = createAdminClient();
+  const [{ data: loggedOrders }, { data: hubOrders }] = await Promise.all([
+    admin
+      .from("job_order_numbers")
+      .select("id, order_number, created_at")
+      .eq("job_id", id)
+      .order("created_at", { ascending: false })
+      .returns<{ id: string; order_number: string; created_at: string }[]>(),
+    admin
+      .from("orders")
+      .select("id, supplier, project, project_number, order_date, order_items(line_total)")
+      .eq("job_id", id)
+      .order("order_date", { ascending: false })
+      .returns<{ id: string; supplier: string; project: string; project_number: string | null; order_date: string; order_items: { line_total: number }[] }[]>(),
+  ]);
+  const billed = await billedAgainstOrders([...(loggedOrders ?? []).map((o) => o.order_number), ...(hubOrders ?? []).map((o) => o.project_number)]);
+  const orderCount = (loggedOrders ?? []).length + (hubOrders ?? []).length;
+  const billedSum = [...billed.values()].flat().reduce((s, l) => s + l.amount, 0);
+  const awaitingBill =
+    (loggedOrders ?? []).filter((o) => !billed.get(orderKey(o.order_number))?.length).length +
+    (hubOrders ?? []).filter((o) => !billed.get(orderKey(o.project_number))?.length).length;
+
+  // On site now: shifts on this job's clock-in sites that are still open,
+  // and today's finished ones, for the live clock card.
+  const siteIds = (sites ?? []).map((s) => s.id);
+  const siteName = new Map((sites ?? []).map((s) => [s.id, s.name]));
+  const todayKey = nzTodayDateString();
+  const serverNow = new Date().getTime();
+  const { data: liveRows } = siteIds.length
+    ? await admin
+        .from("timesheet_entries")
+        .select("id, user_id, site_id, clock_in_at, clock_out_at, break_minutes")
+        .in("site_id", siteIds)
+        .or(`clock_out_at.is.null,clock_in_at.gte.${nzDayStartUtcIso(todayKey)}`)
+        .order("clock_in_at")
+        .returns<{ id: string; user_id: string; site_id: string; clock_in_at: string; clock_out_at: string | null; break_minutes: number | null }[]>()
+    : { data: [] as { id: string; user_id: string; site_id: string; clock_in_at: string; clock_out_at: string | null; break_minutes: number | null }[] };
+  const liveUserIds = [...new Set((liveRows ?? []).map((r) => r.user_id))];
+  const { data: liveNames } = liveUserIds.length
+    ? await admin.from("profiles").select("id, full_name").in("id", liveUserIds).returns<{ id: string; full_name: string }[]>()
+    : { data: [] as { id: string; full_name: string }[] };
+  const liveName = new Map((liveNames ?? []).map((p) => [p.id, p.full_name]));
+  const openToday = (liveRows ?? []).filter((r) => !r.clock_out_at && nzDateKey(r.clock_in_at) === todayKey);
+  const onSite: OnSitePerson[] = openToday.map((r) => ({
+    entryId: r.id,
+    name: liveName.get(r.user_id) ?? "Someone",
+    site: siteIds.length > 1 ? siteName.get(r.site_id) ?? "" : "",
+    clockInAt: r.clock_in_at,
+    breakMinutes: r.break_minutes ?? 0,
+  }));
+  const finishedTodayHours = (liveRows ?? [])
+    .filter((r) => r.clock_out_at && nzDateKey(r.clock_in_at) === todayKey)
+    .reduce((s, r) => s + Math.max(0, (Date.parse(r.clock_out_at!) - Date.parse(r.clock_in_at)) / 3600000 - (r.break_minutes ?? 0) / 60), 0);
+  const forgotten = (liveRows ?? [])
+    .filter((r) => !r.clock_out_at && nzDateKey(r.clock_in_at) < todayKey)
+    .map((r) => ({ name: liveName.get(r.user_id) ?? "Someone", since: formatNZDay(nzDateKey(r.clock_in_at), { weekday: "short", day: "numeric", month: "short" }) }));
+  const showOnSite = ["won", "scheduled", "in_progress"].includes(job.status) || onSite.length > 0 || finishedTodayHours > 0;
 
   const crewIds = [...new Set((bookings ?? []).flatMap((b) => b.crew))];
   const { data: crewRows } = crewIds.length
@@ -180,6 +251,8 @@ export default async function JobOverviewPage({ params }: { params: Promise<{ id
         </Link>
       )}
 
+      {showOnSite && <OnSiteNow people={onSite} finishedTodayHours={finishedTodayHours} forgotten={forgotten} serverNow={serverNow} />}
+
       <JobHealth items={healthItems} />
 
       <div className="grid gap-6 xl:grid-cols-2">
@@ -198,6 +271,13 @@ export default async function JobOverviewPage({ params }: { params: Promise<{ id
               )}
             </Detail>
           </div>
+          {supervision && Number(supervision.hours) > 0 && (
+            <p className="-mt-2 mb-5 text-sm text-ink-soft">
+              <span className="font-semibold text-ink">Supervision:</span> {money(Number(supervision.amount))} · {Number(supervision.hours).toFixed(1)} h
+              {supervision.missing_rate && <span className="text-[#B91C1C]"> (no hourly rate set for the supervisor - Users page)</span>}
+              <span className="text-ink-faint"> - not in Hours, Labour or the margin</span>
+            </p>
+          )}
           <div className="space-y-5">
             <Progress
               share={contractValue > 0 ? claimed / contractValue : 0}
@@ -386,6 +466,50 @@ export default async function JobOverviewPage({ params }: { params: Promise<{ id
                     <span className="tabular-nums text-ink-soft">
                       {money(x.amount)} · {x.status === "approved" ? "Approved" : x.status === "declined" ? "Declined" : "Waiting"}
                     </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </Card>
+        <Card title="Orders" action={<CardLink href="/jobs/order-numbers">Log an order →</CardLink>}>
+          {orderCount === 0 ? (
+            <p className="text-sm text-ink-soft">No orders placed for this job yet.</p>
+          ) : (
+            <>
+              <div className="mb-3 grid grid-cols-3 gap-4">
+                <Detail label="Orders">{orderCount}</Detail>
+                <Detail label="Billed so far">{money(billedSum)}</Detail>
+                <Detail label="Waiting for a bill">
+                  <span className={awaitingBill ? "text-amber-700" : undefined}>{awaitingBill}</span>
+                </Detail>
+              </div>
+              <ul className="divide-y divide-line text-sm">
+                {(loggedOrders ?? []).map((o) => (
+                  <li key={o.id} className="py-2">
+                    <div className="flex flex-wrap justify-between gap-2">
+                      <span className="font-mono font-semibold text-ink">{o.order_number}</span>
+                      <span className="text-xs text-ink-faint">Order book · logged {nzDate(o.created_at)}</span>
+                    </div>
+                    <div className="mt-1">
+                      <BilledLines lines={billed.get(orderKey(o.order_number))} />
+                    </div>
+                  </li>
+                ))}
+                {(hubOrders ?? []).map((o) => (
+                  <li key={o.id} className="py-2">
+                    <div className="flex flex-wrap justify-between gap-2">
+                      <Link href={`/orders/${o.id}`} className="font-medium text-ink hover:underline">
+                        {o.project_number && <span className="font-mono">{o.project_number} </span>}
+                        {o.supplier}
+                      </Link>
+                      <span className="text-xs text-ink-faint">
+                        {nzDate(o.order_date)} · ordered {money(o.order_items.reduce((s, i) => s + Number(i.line_total), 0))}
+                      </span>
+                    </div>
+                    <div className="mt-1">
+                      <BilledLines lines={billed.get(orderKey(o.project_number))} />
+                    </div>
                   </li>
                 ))}
               </ul>

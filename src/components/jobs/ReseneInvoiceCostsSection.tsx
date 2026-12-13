@@ -8,6 +8,7 @@ import {
   updateReseneInvoiceLineAction,
   approveReseneInvoiceLineAction,
 } from "@/app/jobs/costs/actions";
+import { formatNZDay } from "@/lib/timesheets/formatNZ";
 
 type CategoryOption = { id: string; label: string };
 
@@ -86,7 +87,7 @@ export function ReseneInvoiceCostsSection({
                 <span className="text-ink-soft">{o.supplier}</span>
                 <span className="text-ink-faint">
                   PO {o.project_number ?? o.project} —{" "}
-                  {new Date(o.order_date).toLocaleDateString("en-NZ")}
+                  {formatNZDay(o.order_date, { day: "2-digit", month: "2-digit", year: "numeric" })}
                 </span>
               </div>
             ))}
