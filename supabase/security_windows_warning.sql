@@ -39,7 +39,7 @@ select cron.schedule(
   'hub-security-warnings',
   '*/15 * * * *',
   $$ select net.http_post(
-       url := 'https://platinum-painters-hub.vercel.app/api/cron/security-warnings',
+       url := 'https://hub.platinumpainters.co.nz/api/cron/security-warnings',
        headers := jsonb_build_object('content-type', 'application/json',
          'x-cron-token', (select token from public.app_cron_tokens where name = 'security_warnings')),
        body := '{}'::jsonb) $$

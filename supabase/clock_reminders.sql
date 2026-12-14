@@ -38,7 +38,7 @@ select cron.schedule(
   'clock-on-reminder',
   '0 19,20 * * *',
   $$ select net.http_post(
-       url := 'https://platinum-painters-hub.vercel.app/api/cron/clock-reminders?kind=on',
+       url := 'https://hub.platinumpainters.co.nz/api/cron/clock-reminders?kind=on',
        headers := jsonb_build_object('content-type', 'application/json',
          'x-cron-token', (select token from public.app_cron_tokens where name = 'clock_reminders')),
        body := '{}'::jsonb) $$
@@ -49,7 +49,7 @@ select cron.schedule(
   'clock-off-reminder',
   '30 3,4 * * *',
   $$ select net.http_post(
-       url := 'https://platinum-painters-hub.vercel.app/api/cron/clock-reminders?kind=off',
+       url := 'https://hub.platinumpainters.co.nz/api/cron/clock-reminders?kind=off',
        headers := jsonb_build_object('content-type', 'application/json',
          'x-cron-token', (select token from public.app_cron_tokens where name = 'clock_reminders')),
        body := '{}'::jsonb) $$

@@ -40,7 +40,7 @@ select cron.schedule(
   'hub-daily',
   '0 18,19 * * *',
   $$ select net.http_post(
-       url := 'https://platinum-painters-hub.vercel.app/api/cron/daily',
+       url := 'https://hub.platinumpainters.co.nz/api/cron/daily',
        headers := jsonb_build_object('content-type', 'application/json',
          'x-cron-token', (select token from public.app_cron_tokens where name = 'hub_cron')),
        body := '{}'::jsonb) $$
