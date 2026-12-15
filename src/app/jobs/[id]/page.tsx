@@ -31,6 +31,7 @@ type JobRow = {
   completed_at: string | null;
   client: { name: string } | null;
   lead: { full_name: string } | null;
+  no_sales_credit: boolean | null;
   job_type: JobType;
   subcontractor_name: string | null;
   subcontract_amount: number | null;
@@ -115,7 +116,7 @@ export default async function JobOverviewPage({ params }: { params: Promise<{ id
       supabase
         .from("jobs")
         .select(
-          "id, job_number, name, description, status, quoted_sell_total, quoted_hours, lead_source, quoted_at, won_at, completed_at, client:clients(name), lead:profiles!lead_by_user_id(full_name), job_type, subcontractor_name, subcontract_amount, charge_out_rate, charge_up_markup_pct, charge_up_cap"
+          "id, job_number, name, description, status, quoted_sell_total, quoted_hours, lead_source, quoted_at, won_at, completed_at, client:clients(name), lead:profiles!lead_by_user_id(full_name), no_sales_credit, job_type, subcontractor_name, subcontract_amount, charge_out_rate, charge_up_markup_pct, charge_up_cap"
         )
         .eq("id", id)
         .single<JobRow>(),
@@ -370,7 +371,7 @@ export default async function JobOverviewPage({ params }: { params: Promise<{ id
               )}
             </Detail>
             <Detail label="Client">{job.client?.name ?? "—"}</Detail>
-            <Detail label="Sales person">{job.lead?.full_name ?? "—"}</Detail>
+            <Detail label="Sales person">{job.lead?.full_name ?? (job.no_sales_credit ? "None - not counted in sales" : "—")}</Detail>
             <Detail label="Site">
               {(sites ?? []).length
                 ? (sites ?? []).map((s) => (

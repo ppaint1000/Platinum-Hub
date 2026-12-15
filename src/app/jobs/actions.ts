@@ -5,6 +5,7 @@ import { requireAppAccess } from "@/lib/auth/requireAppAccess";
 import { requireAdmin } from "@/lib/auth/requireAdmin";
 import { deleteSite } from "@/lib/timesheets/actions/sites";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { salesCreditFields } from "@/lib/jobs/salesCredit";
 
 // Lets someone add a job straight into the pipeline without it coming
 // through a Measures quote — e.g. a job assessed on-site and priced by
@@ -31,7 +32,8 @@ export async function createJobAction(input: {
   if (!input.description.trim()) return { error: "Description is required." };
   if (!input.clientId) return { error: "Choose a client." };
   // Quoted $ on the Sales page is credited by lead_by_user_id, so a quoted
-  // job needs a sales person on it to show up there at all.
+  // job needs a sales person on it to show up there at all - or "no sales
+  // person" chosen on purpose (NO_SALES_PERSON), so it counts for no one.
   if (!input.leadByUserId) return { error: "Choose which sales person quoted this job." };
 
   const { data, error } = await supabase
@@ -43,7 +45,7 @@ export async function createJobAction(input: {
       status: "quoted",
       quoted_sell_total: input.quotedSellTotal,
       quoted_hours: input.quotedHours,
-      lead_by_user_id: input.leadByUserId,
+      ...salesCreditFields(input.leadByUserId),
       lead_source: input.leadSource || null,
       created_by: user?.id ?? null,
     })
@@ -80,7 +82,7 @@ export async function updateJobCoreDetailsAction(
       client_id: input.clientId,
       quoted_sell_total: input.quotedSellTotal,
       quoted_hours: input.quotedHours,
-      lead_by_user_id: input.leadByUserId,
+      ...salesCreditFields(input.leadByUserId),
       lead_source: input.leadSource || null,
     })
     .eq("id", jobId);
@@ -95,6 +97,7 @@ export async function updateJobCoreDetailsAction(
 
   revalidatePath(`/jobs/${jobId}`, "layout");
   revalidatePath("/jobs");
+  revalidatePath("/sales");
   revalidatePath("/timesheets/admin/sites");
   return {};
 }
@@ -107,7 +110,7 @@ export async function assignSalesPersonAction(jobId: string, leadByUserId: strin
 
   if (!leadByUserId) return { error: "Choose a sales person." };
 
-  const { error } = await supabase.from("jobs").update({ lead_by_user_id: leadByUserId }).eq("id", jobId);
+  const { error } = await supabase.from("jobs").update(salesCreditFields(leadByUserId)).eq("id", jobId);
 
   if (error) return { error: error.message };
 

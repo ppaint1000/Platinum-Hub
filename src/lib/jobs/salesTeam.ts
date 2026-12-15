@@ -31,6 +31,7 @@ export async function fetchSalesTeam(supabase: Supabase): Promise<SalesTeamMembe
 // on source_quote_id since bulk-imported jobs don't carry one. Derived
 // rather than stored, so every brought-across job - past and future - is
 // caught the moment it lands and clears itself once someone is assigned.
-export function needsSalesPerson(job: { lead_by_user_id: string | null }) {
-  return !job.lead_by_user_id;
+// A job marked "no sales person" on purpose (no_sales_credit) isn't flagged.
+export function needsSalesPerson(job: { lead_by_user_id: string | null; no_sales_credit?: boolean | null }) {
+  return !job.lead_by_user_id && !job.no_sales_credit;
 }

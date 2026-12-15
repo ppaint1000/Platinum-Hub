@@ -18,6 +18,7 @@ import { EditJobDetailsButton } from "@/components/jobs/EditJobDetailsButton";
 import { AssignSalesPersonBanner } from "@/components/jobs/AssignSalesPersonBanner";
 import { JobSubNav } from "@/components/jobs/JobSubNav";
 import { fetchSalesTeam, needsSalesPerson } from "@/lib/jobs/salesTeam";
+import { salesChoiceFor } from "@/lib/jobs/salesCredit";
 import type { JobStatus } from "@/lib/jobs/status";
 import { formatNZDay } from "@/lib/timesheets/formatNZ";
 
@@ -31,6 +32,7 @@ type JobRow = {
   quoted_hours: number | null;
   lead_by: string | null;
   lead_by_user_id: string | null;
+  no_sales_credit: boolean | null;
   lead_source: string | null;
   client_id: string | null;
   lost_at: string | null;
@@ -55,7 +57,7 @@ export default async function JobLayout({
   const { data: job } = await supabase
     .from("jobs")
     .select(
-      "id, job_number, name, description, status, quoted_sell_total, quoted_hours, lead_by, lead_by_user_id, lead_source, client_id, lost_at, lost_to, completed_at, source_quote_id, work_order_url, archived_at, client:clients(name)"
+      "id, job_number, name, description, status, quoted_sell_total, quoted_hours, lead_by, lead_by_user_id, no_sales_credit, lead_source, client_id, lost_at, lost_to, completed_at, source_quote_id, work_order_url, archived_at, client:clients(name)"
     )
     .eq("id", id)
     .single<JobRow>();
@@ -152,7 +154,7 @@ export default async function JobLayout({
               quotedSellTotal: job.quoted_sell_total,
               quotedHours: job.quoted_hours,
               leadBy: job.lead_by,
-              leadByUserId: job.lead_by_user_id,
+              leadByUserId: salesChoiceFor(job) || null,
               leadSource: job.lead_source,
             }}
             clients={clients ?? []}
