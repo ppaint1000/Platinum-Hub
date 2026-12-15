@@ -6,6 +6,7 @@ import { Button, Panel } from "@/components/ui";
 import { overBudgetColor } from "@/design/tailwind.tokens";
 import { createJobAction } from "@/app/jobs/actions";
 import { LeadSourceSelect } from "./LeadSourceSelect";
+import { NO_SALES_PERSON, NO_SALES_PERSON_LABEL } from "@/lib/jobs/salesCredit";
 
 type ClientOption = { id: string; name: string };
 type LeadOption = { id: string; name: string };
@@ -150,6 +151,7 @@ export function AddJobButton({
                 {u.name}
               </option>
             ))}
+            <option value={NO_SALES_PERSON}>{NO_SALES_PERSON_LABEL}</option>
           </select>
         </label>
 

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui";
 import { assignSalesPersonAction } from "@/app/jobs/actions";
+import { NO_SALES_PERSON, NO_SALES_PERSON_LABEL } from "@/lib/jobs/salesCredit";
 
 // Shown on a job brought across into the Hub that has no sales
 // person yet - until one is picked, its quoted/won $ is missing from the
@@ -54,6 +55,7 @@ export function AssignSalesPersonBanner({
               {p.name}
             </option>
           ))}
+          <option value={NO_SALES_PERSON}>{NO_SALES_PERSON_LABEL}</option>
         </select>
         <Button onClick={assign} disabled={saving || !leadByUserId}>
           {saving ? "Saving…" : "Assign"}

@@ -8,6 +8,7 @@ import { LostToField } from "./LostToField";
 import { ConfirmDialog } from "@/components/orders/ConfirmDialog";
 import { notifyJobCompletedAction } from "@/app/jobs/notify-actions";
 import { nzTodayDateString } from "@/lib/timesheets/formatNZ";
+import { NO_SALES_PERSON, NO_SALES_PERSON_LABEL, salesCreditFields } from "@/lib/jobs/salesCredit";
 
 const STATUS_OPTIONS = [
   { value: "draft", label: "Draft" },
@@ -96,7 +97,7 @@ export function JobStatusControl({
       update.won_at = null;
     }
     if (target === "quoted") {
-      update.lead_by_user_id = quotedBy;
+      Object.assign(update, salesCreditFields(quotedBy));
     }
 
     const { error: updateError } = await supabase.from("jobs").update(update).eq("id", jobId);
@@ -186,6 +187,7 @@ export function JobStatusControl({
                   {p.name}
                 </option>
               ))}
+              <option value={NO_SALES_PERSON}>{NO_SALES_PERSON_LABEL}</option>
             </select>
           )}
         </ConfirmDialog>

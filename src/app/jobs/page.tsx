@@ -28,6 +28,7 @@ type JobRow = {
   lost_at: string | null;
   lost_to: string | null;
   lead_by_user_id: string | null;
+  no_sales_credit: boolean | null;
   client: { name: string } | null;
   lead: { full_name: string } | null;
 };
@@ -81,7 +82,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
       supabase
         .from("jobs")
         .select(
-          "id, job_number, name, status, quoted_sell_total, quoted_hours, created_at, updated_at, quoted_at, won_at, completed_at, lost_at, lost_to, lead_by_user_id, archived_at, client:clients(name), lead:profiles!lead_by_user_id(full_name)"
+          "id, job_number, name, status, quoted_sell_total, quoted_hours, created_at, updated_at, quoted_at, won_at, completed_at, lost_at, lost_to, lead_by_user_id, no_sales_credit, archived_at, client:clients(name), lead:profiles!lead_by_user_id(full_name)"
         )
         .returns<(JobRow & { archived_at: string | null })[]>(),
       supabase

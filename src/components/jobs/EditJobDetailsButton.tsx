@@ -6,6 +6,7 @@ import { Button, Panel } from "@/components/ui";
 import { overBudgetColor } from "@/design/tailwind.tokens";
 import { updateJobCoreDetailsAction } from "@/app/jobs/actions";
 import { LeadSourceSelect } from "./LeadSourceSelect";
+import { NO_SALES_PERSON, NO_SALES_PERSON_LABEL } from "@/lib/jobs/salesCredit";
 
 type ClientOption = { id: string; name: string };
 type LeadOption = { id: string; name: string };
@@ -24,6 +25,7 @@ export function EditJobDetailsButton({
     quotedSellTotal: number | null;
     quotedHours: number | null;
     leadBy: string | null;
+    // A user id, NO_SALES_PERSON or null (salesChoiceFor).
     leadByUserId: string | null;
     leadSource: string | null;
   };
@@ -158,6 +160,7 @@ export function EditJobDetailsButton({
                 {u.name}
               </option>
             ))}
+            <option value={NO_SALES_PERSON}>{NO_SALES_PERSON_LABEL}</option>
           </select>
         </label>
 
