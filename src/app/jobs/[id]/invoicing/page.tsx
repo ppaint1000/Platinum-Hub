@@ -5,28 +5,45 @@ import { SummaryStat } from "@/components/ui";
 import { ClaimsManager } from "@/components/jobs/ClaimsManager";
 import { CheckXeroButton } from "@/components/jobs/CheckXeroButton";
 import { fetchClaims, fetchVariations, money, variationTotals } from "@/lib/jobs/jobFinance";
+import { contractValueFor } from "@/lib/jobs/jobType";
+import { loadChargeUpSheets, type ChargeUpJob } from "@/lib/jobs/chargeUp";
+import { createAdminClient } from "@/lib/supabase/admin";
+
+type JobRow = ChargeUpJob & { quoted_sell_total: number | null; job_number: string | null };
 
 export default async function JobInvoicingPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const supabase = await requireAppAccess("jobs");
 
   const [{ data: job }, variations, claims] = await Promise.all([
-    supabase.from("jobs").select("quoted_sell_total, job_number").eq("id", id).single<{ quoted_sell_total: number | null; job_number: string | null }>(),
+    supabase
+      .from("jobs")
+      .select("id, quoted_sell_total, job_number, job_type, charge_out_rate, charge_up_markup_pct, charge_up_cap")
+      .eq("id", id)
+      .single<JobRow>(),
     fetchVariations(supabase, [id]),
     fetchClaims(supabase, [id]),
   ]);
 
-  const contractValue = Number(job?.quoted_sell_total ?? 0) + variationTotals(variations).approvedAmount;
   const claimed = claims.reduce((s, c) => s + c.amount, 0);
+  // Charge-up: earned so far (bills are admin-only by RLS - service role).
+  const isChargeUp = job?.job_type === "charge_up";
+  const chargeUp = job && isChargeUp ? (await loadChargeUpSheets(createAdminClient(), [job])).get(job.id) ?? null : null;
+  const contractValue = contractValueFor(job?.job_type, Number(job?.quoted_sell_total ?? 0) + variationTotals(variations).approvedAmount, chargeUp, claimed);
   const pct = contractValue > 0 ? Math.round((claimed / contractValue) * 100) : 0;
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap gap-y-4 border-b border-line pb-6">
-        <SummaryStat label="Contract value" value={money(contractValue)} />
+        <SummaryStat label={isChargeUp ? "Earned to date" : "Contract value"} value={money(contractValue)} />
         <SummaryStat label={`Claimed (${pct}%)`} value={money(claimed)} />
-        <SummaryStat label="Left to claim" value={money(contractValue - claimed)} />
+        <SummaryStat label={isChargeUp ? "Not invoiced yet" : "Left to claim"} value={money(contractValue - claimed)} />
       </div>
+      {isChargeUp && (
+        <p className="text-sm text-ink-soft">
+          Charge-up job: make the next invoice from the hours and costs since the last one with <b>Draft Xero invoice</b> under Pricing on the Overview.
+        </p>
+      )}
       <div className="h-3 overflow-hidden rounded-full bg-[#ECEAE3]">
         <div
           className="h-full rounded-full"

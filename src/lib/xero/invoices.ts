@@ -220,12 +220,15 @@ export async function syncXeroInvoices(): Promise<SyncResult> {
 //   doesn't close it or its clock-in site;
 // - Invoiced -> Paid once it's fully claimed and every one of its Xero
 //   invoices is paid.
+// A charge-up job has no fixed price, so it is never "fully claimed" while
+// running: it goes to Invoiced once completed and invoiced, and to Paid once
+// Invoiced and every one of its Xero invoices is paid.
 async function markPaidJobs(jobIds: string[]): Promise<number> {
   if (jobIds.length === 0) return 0
   const db = createAdminClient()
   const { data: jobs } = await db
     .from('jobs')
-    .select('id, status, quoted_sell_total')
+    .select('id, status, quoted_sell_total, job_type')
     .in('id', jobIds)
     .in('status', ['won', 'scheduled', 'in_progress', 'complete', 'invoiced'])
   if (!jobs?.length) return 0
@@ -243,7 +246,7 @@ async function markPaidJobs(jobIds: string[]): Promise<number> {
     const contract = Number(j.quoted_sell_total ?? 0) + variationTotals(varsBy.get(j.id as string) ?? []).approvedAmount
     const claimed = cs.reduce((s, c) => s + Number(c.amount), 0)
     if (!fromXero.length) continue
-    const fullyClaimed = contract > 0 && claimed >= contract - 1
+    const fullyClaimed = j.job_type === 'charge_up' ? j.status === 'invoiced' : contract > 0 && claimed >= contract - 1
     const allPaid = fromXero.every((c) => c.xero_status === 'PAID')
     let next: string | null = null
     if (fullyClaimed && allPaid) next = 'paid'
