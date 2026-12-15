@@ -5,6 +5,7 @@
 // "Log an order" ticked.
 import { revalidatePath } from "next/cache";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { rematchWaitingBills } from "@/lib/xero/billPos";
 
 import { canLogOrders } from "./access";
 
@@ -25,6 +26,9 @@ export async function addOrderNumberAction(orderNumber: string, jobId: string) {
   }
   const { error } = await db.from("job_order_numbers").insert({ order_number: n, job_id: jobId });
   if (error) return { error: error.message };
+  // Bills already waiting with this order number on their PDF go onto the job now.
+  await rematchWaitingBills().catch(() => null);
+  revalidatePath("/jobs/xero-bills");
   revalidatePath("/jobs/order-numbers");
   revalidatePath(`/jobs/${jobId}`, "layout");
   return {};

@@ -32,6 +32,7 @@ export default async function XeroBillsPage() {
     reference: (b.reference as string) ?? "",
     date: b.bill_date as string,
     amount: money(Number(b.subtotal ?? 0), true),
+    po: (b.po_number as string | null) ?? undefined,
   });
   const jobOptions = (jobs ?? []).map((j) => ({ id: j.id, label: `${j.job_number ?? ""} ${j.name}${j.client?.name ? ` (${j.client.name})` : ""}`.trim() }));
   const categories = (cats ?? []).map((c) => ({ id: c.id as string, label: c.label as string }));
@@ -49,7 +50,7 @@ export default async function XeroBillsPage() {
           <Link href="/jobs/order-numbers" className="font-semibold text-accent hover:underline">
             Log an order
           </Link>
-          ). Bills from {new Date("2026-10-13").toLocaleDateString("en-NZ")} on. Resene credits (minus drafts) are handled on{" "}
+          ). Resene and Aalto bills are also matched by the order number on their PDF. Bills from {new Date("2026-10-13").toLocaleDateString("en-NZ")} on. Resene credits (minus drafts) are handled on{" "}
           <Link href="/jobs/xero-credits" className="font-semibold text-accent hover:underline">
             Xero credits
           </Link>

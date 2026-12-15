@@ -8,6 +8,7 @@ import { syncXeroInvoices } from '@/lib/xero/invoices'
 import { syncXeroBills } from '@/lib/xero/bills'
 import { syncReseneCredits } from '@/lib/xero/credits'
 import { applyCreditsToJobs } from '@/lib/xero/creditCosts'
+import { matchBillsByPo } from '@/lib/xero/billPos'
 import { tidyXeroDocuments } from '@/lib/xero/documents'
 import { sendRucAlerts } from '@/lib/fleet/rucAlerts'
 import { autoSendTimesheets, weeklyBudgetTrend } from '@/lib/automation/weekly'
@@ -55,6 +56,8 @@ export async function POST(request: NextRequest) {
   // to live on Jobs -> Xero credits) - before bills, so allocations show.
   await safely('reseneCredits', syncReseneCredits)
   await safely('xeroBills', syncXeroBills)
+  // Resene/Aalto bills with no job yet: the order number off their PDF.
+  await safely('billPos', matchBillsByPo)
   // After the bills sync, so a credit can follow its bill onto the job.
   await safely('creditJobCosts', applyCreditsToJobs)
   // Suppliers' email logos out of Xero's Documents inbox.

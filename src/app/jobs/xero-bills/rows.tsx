@@ -8,12 +8,14 @@ export function BillRow({
   bill,
   jobOptions,
 }: {
-  bill: { id: string; supplier: string; number: string; reference: string; date: string; amount: string };
+  bill: { id: string; supplier: string; number: string; reference: string; date: string; amount: string; po?: string };
   jobOptions: { id: string; label: string }[];
 }) {
   const router = useRouter();
   const [jobId, setJobId] = useState("");
-  const [remember, setRemember] = useState(!!bill.reference);
+  // The order number to remember: the bill's reference, else the one off its PDF (Resene/Aalto).
+  const orderRef = bill.reference || (bill.po ?? "").split(/\s+/)[0] || "";
+  const [remember, setRemember] = useState(!!orderRef);
   const [pending, startTransition] = useTransition();
   const run = (fn: () => Promise<unknown>) =>
     startTransition(async () => {
@@ -30,6 +32,7 @@ export function BillRow({
       <td className="px-3 py-2">
         <span className="font-mono">{bill.number || "—"}</span>
         {bill.reference && <span className="block text-xs text-ink-soft">Ref: {bill.reference}</span>}
+        {bill.po && <span className="block text-xs text-ink-soft">Order on PDF: {bill.po}</span>}
       </td>
       <td className="px-3 py-2 text-right tabular-nums">{bill.amount}</td>
       <td className="px-3 py-2">
@@ -44,7 +47,7 @@ export function BillRow({
           </select>
           <button
             disabled={pending || !jobId}
-            onClick={() => run(() => linkBillAction(bill.id, jobId, remember ? bill.reference : null))}
+            onClick={() => run(() => linkBillAction(bill.id, jobId, remember ? orderRef : null))}
             className="rounded-md bg-ink px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
           >
             Add to job
@@ -66,10 +69,10 @@ export function BillRow({
             Stock
           </button>
         </div>
-        {bill.reference && (
+        {orderRef && (
           <label className="mt-1 flex items-center gap-1.5 text-xs text-ink-soft">
             <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-            Remember order {bill.reference} for this job
+            Remember order {orderRef} for this job
           </label>
         )}
       </td>

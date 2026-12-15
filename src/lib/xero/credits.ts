@@ -149,7 +149,9 @@ export function pickBill(
 
 type Pdf = { fileName: string; mimeType: string; bytes: Uint8Array; text: string }
 
-async function readPdf(draftId: string): Promise<Pdf | null> {
+// The PDF attached to a bill (or draft) in Xero, with its text. Also used
+// to read Resene's Customer PO number off waiting bills (billPos.ts).
+export async function readPdf(draftId: string): Promise<Pdf | null> {
   const list = await accountingGet<{ Attachments?: XeroAttachment[] }>(`/Invoices/${draftId}/Attachments`)
   const att = (list.Attachments ?? []).find((a) => /pdf/i.test(a.MimeType) || /\.pdf$/i.test(a.FileName))
   if (!att) return null

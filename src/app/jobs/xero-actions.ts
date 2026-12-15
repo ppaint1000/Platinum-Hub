@@ -6,6 +6,7 @@ import { getCurrentProfile } from "@/lib/supabase/profile";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { linkUnmatchedInvoice, syncXeroInvoices, type SyncResult } from "@/lib/xero/invoices";
 import { syncXeroBills, type BillSyncResult } from "@/lib/xero/bills";
+import { matchBillsByPo } from "@/lib/xero/billPos";
 import { tidyXeroDocuments, type TidyResult } from "@/lib/xero/documents";
 
 async function admin() {
@@ -24,6 +25,11 @@ export async function checkXeroNowAction(): Promise<SyncResult & { bills?: BillS
   await admin();
   const r = await syncXeroInvoices();
   const bills = r.error ? undefined : await syncXeroBills();
+  // Resene/Aalto bills with no job yet: the order number off their PDF.
+  if (bills && !bills.error) {
+    const byPo = await matchBillsByPo().catch(() => null);
+    if (byPo) bills.added += byPo.matched;
+  }
   const docs = r.error ? undefined : await tidyXeroDocuments();
   refresh();
   return { ...r, error: r.error ?? bills?.error, bills, docs };
