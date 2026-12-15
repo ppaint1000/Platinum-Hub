@@ -1,18 +1,18 @@
 // Xero bills - supplier bills that couldn't be matched to a job (pick the
-// job, or mark them overheads), and each supplier's cost category or "leave
+// job, or mark them overheads or stock), and each supplier's cost category or "leave
 // out". Matched bills go straight onto job costs. Admins only.
 import Link from "next/link";
 import { requireAdmin } from "@/lib/auth/requireAdmin";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { Panel } from "@/components/ui";
 import { CheckXeroButton } from "@/components/jobs/CheckXeroButton";
-import { BillRow, SupplierRow } from "./rows";
+import { BillRow, StockRow, SupplierRow } from "./rows";
 import { money } from "@/lib/jobs/jobFinance";
 
 export default async function XeroBillsPage() {
   await requireAdmin();
   const db = createAdminClient();
-  const [{ data: bills }, { data: suppliers }, { data: cats }, { data: jobs }] = await Promise.all([
+  const [{ data: bills }, { data: suppliers }, { data: cats }, { data: jobs }, { data: stock }] = await Promise.all([
     db.from("xero_unmatched_bills").select("*").is("job_id", null).eq("overhead", false).order("bill_date", { ascending: false }),
     db.from("xero_supplier_settings").select("contact_name, category_id, excluded").order("contact_name"),
     db.from("job_categories").select("id, label").order("sort_order"),
@@ -22,7 +22,17 @@ export default async function XeroBillsPage() {
       .in("status", ["won", "scheduled", "in_progress", "complete", "invoiced", "paid"])
       .order("job_number", { ascending: false })
       .returns<{ id: string; job_number: string | null; name: string; client: { name: string } | null }[]>(),
+    // Errors (xero_bills_stock.sql not run yet) just mean no stock list.
+    db.from("xero_unmatched_bills").select("*").eq("stock", true).is("job_id", null).order("bill_date", { ascending: false }).limit(50),
   ]);
+  const billView = (b: Record<string, unknown>) => ({
+    id: b.xero_bill_id as string,
+    supplier: (b.contact_name as string) ?? "—",
+    number: (b.bill_number as string) ?? "",
+    reference: (b.reference as string) ?? "",
+    date: b.bill_date as string,
+    amount: money(Number(b.subtotal ?? 0), true),
+  });
   const jobOptions = (jobs ?? []).map((j) => ({ id: j.id, label: `${j.job_number ?? ""} ${j.name}${j.client?.name ? ` (${j.client.name})` : ""}`.trim() }));
   const categories = (cats ?? []).map((c) => ({ id: c.id as string, label: c.label as string }));
   const needCategory = (suppliers ?? []).filter((s) => !s.category_id && !s.excluded).length;
@@ -53,7 +63,7 @@ export default async function XeroBillsPage() {
       <section>
         <h2 className="mb-2 text-lg font-semibold text-ink">Bills that need a job ({(bills ?? []).length})</h2>
         {(bills ?? []).length === 0 ? (
-          <Panel className="p-5 text-sm text-ink-soft">Nothing waiting - every bill is on a job (or marked overheads).</Panel>
+          <Panel className="p-5 text-sm text-ink-soft">Nothing waiting - every bill is on a job (or marked overheads or stock).</Panel>
         ) : (
           <Panel className="overflow-x-auto">
             <table className="w-full min-w-[820px] text-sm">
@@ -67,21 +77,26 @@ export default async function XeroBillsPage() {
               </thead>
               <tbody>
                 {(bills ?? []).map((b) => (
-                  <BillRow
-                    key={b.xero_bill_id as string}
-                    bill={{
-                      id: b.xero_bill_id as string,
-                      supplier: (b.contact_name as string) ?? "—",
-                      number: (b.bill_number as string) ?? "",
-                      reference: (b.reference as string) ?? "",
-                      date: b.bill_date as string,
-                      amount: money(Number(b.subtotal ?? 0), true),
-                    }}
-                    jobOptions={jobOptions}
-                  />
+                  <BillRow key={b.xero_bill_id as string} bill={billView(b)} jobOptions={jobOptions} />
                 ))}
               </tbody>
             </table>
+          </Panel>
+        )}
+      </section>
+
+      <section>
+        <h2 className="mb-1 text-lg font-semibold text-ink">Stock ({(stock ?? []).length})</h2>
+        <p className="mb-3 text-sm text-ink-soft">
+          Bills bought for stock - not on any job. When paint from stock is used, add it to that job by hand (the job&apos;s Budget &amp; costs, under Paint).
+        </p>
+        {(stock ?? []).length === 0 ? (
+          <Panel className="p-5 text-sm text-ink-soft">No bills marked as stock.</Panel>
+        ) : (
+          <Panel className="divide-y divide-line">
+            {(stock ?? []).map((b) => (
+              <StockRow key={b.xero_bill_id as string} bill={billView(b)} />
+            ))}
           </Panel>
         )}
       </section>

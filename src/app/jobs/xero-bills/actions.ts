@@ -31,6 +31,26 @@ export async function linkBillAction(xeroBillId: string, jobId: string | null, r
   return {};
 }
 
+// Bought for stock: on no job (paint used from stock goes on a job by hand).
+export async function markBillStockAction(xeroBillId: string) {
+  await admin();
+  await linkUnmatchedBill(xeroBillId, null, true);
+  refresh();
+  return {};
+}
+
+// Back onto "Bills that need a job" (a stock or overheads bill marked by mistake).
+export async function unmarkBillAction(xeroBillId: string) {
+  await admin();
+  await createAdminClient()
+    .from("xero_unmatched_bills")
+    .update({ overhead: false, stock: false, updated_at: new Date().toISOString() })
+    .eq("xero_bill_id", xeroBillId)
+    .is("job_id", null);
+  refresh();
+  return {};
+}
+
 export async function setSupplierAction(contactName: string, categoryId: string | null, excluded: boolean) {
   await admin();
   await setSupplierSetting(contactName, categoryId || null, excluded);

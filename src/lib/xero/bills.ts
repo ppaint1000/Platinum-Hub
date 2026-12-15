@@ -176,12 +176,14 @@ export async function withoutMissingOrderColumn<R extends Record<string, unknown
 }
 
 // Hand-pick the job for an unmatched bill (kept, so changes in Xero follow).
-export async function linkUnmatchedBill(xeroBillId: string, jobId: string | null) {
+// No job: overheads, or `stock` - bought for stock, also on no job, but
+// listed as stock on the page.
+export async function linkUnmatchedBill(xeroBillId: string, jobId: string | null, stock = false) {
   const db = createAdminClient()
   const { data: b } = await db.from('xero_unmatched_bills').select('*').eq('xero_bill_id', xeroBillId).single()
   if (!b) return
   if (!jobId) {
-    await db.from('xero_unmatched_bills').update({ overhead: true, updated_at: new Date().toISOString() }).eq('xero_bill_id', xeroBillId)
+    await db.from('xero_unmatched_bills').update({ overhead: true, stock, updated_at: new Date().toISOString() }).eq('xero_bill_id', xeroBillId)
     return
   }
   const [{ data: supplier }, { data: other }] = await Promise.all([

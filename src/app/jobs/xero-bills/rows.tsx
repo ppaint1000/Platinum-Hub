@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { linkBillAction, setSupplierAction } from "./actions";
+import { linkBillAction, markBillStockAction, setSupplierAction, unmarkBillAction } from "./actions";
 
 export function BillRow({
   bill,
@@ -57,6 +57,14 @@ export function BillRow({
           >
             Overheads
           </button>
+          <button
+            disabled={pending}
+            onClick={() => run(() => markBillStockAction(bill.id))}
+            className="rounded-md px-2 py-1.5 text-sm text-ink-soft hover:bg-black/5"
+            title="Bought for stock - not on a job. Add paint used from stock to the job by hand (Budget & costs)."
+          >
+            Stock
+          </button>
         </div>
         {bill.reference && (
           <label className="mt-1 flex items-center gap-1.5 text-xs text-ink-soft">
@@ -109,6 +117,34 @@ export function SupplierRow({
         <input type="checkbox" checked={excluded} disabled={pending} onChange={(e) => save(categoryId, e.target.checked)} />
         Leave out
       </label>
+    </div>
+  );
+}
+
+// A bill marked Stock: listed so it's easy to find; "Undo" puts it back on
+// "Bills that need a job".
+export function StockRow({ bill }: { bill: { id: string; supplier: string; number: string; reference: string; date: string; amount: string } }) {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 text-sm">
+      <span className="w-24 text-ink-soft">{new Date(`${bill.date}T00:00:00`).toLocaleDateString("en-NZ")}</span>
+      <span className="min-w-40 flex-1 font-medium">{bill.supplier}</span>
+      <span className="w-32 font-mono">{bill.number || "—"}</span>
+      <span className="w-28 text-right tabular-nums">{bill.amount}</span>
+      <button
+        disabled={pending}
+        onClick={() =>
+          startTransition(async () => {
+            await unmarkBillAction(bill.id);
+            router.refresh();
+          })
+        }
+        className="rounded-md px-2 py-1 text-xs text-ink-soft hover:bg-black/5 disabled:opacity-50"
+        title="Not stock after all - back to Bills that need a job"
+      >
+        Undo
+      </button>
     </div>
   );
 }
