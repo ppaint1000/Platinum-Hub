@@ -163,7 +163,7 @@ export async function syncXeroBills(): Promise<BillSyncResult> {
 
 // Until supabase/order_bill_links.sql has been run there's no order_number
 // column - save the bill without it rather than not at all.
-async function withoutMissingOrderColumn<R extends Record<string, unknown>>(
+export async function withoutMissingOrderColumn<R extends Record<string, unknown>>(
   row: R,
   save: (r: Record<string, unknown>) => PromiseLike<{ error: { message: string } | null }>
 ) {
@@ -207,10 +207,14 @@ export async function linkUnmatchedBill(xeroBillId: string, jobId: string | null
 export async function setSupplierSetting(contactName: string, categoryId: string | null, excluded: boolean) {
   const db = createAdminClient()
   await db.from('xero_supplier_settings').upsert({ contact_name: contactName, category_id: categoryId, excluded, updated_at: new Date().toISOString() })
+  // Their credits (creditCosts.ts) follow their bills.
   if (categoryId && !excluded) {
     await db.from('job_actual_costs').update({ category_id: categoryId }).eq('source', 'xero_bill').like('description', `${contactName} bill%`)
+    await db.from('job_actual_costs').update({ category_id: categoryId }).eq('source', 'xero_credit').like('description', `${contactName} credit%`)
   }
   if (excluded) {
     await db.from('job_actual_costs').delete().eq('source', 'xero_bill').like('description', `${contactName} bill%`)
+    await db.from('job_actual_costs').delete().eq('source', 'xero_credit').like('description', `${contactName} credit%`)
+    await db.from('xero_supplier_credits').update({ job_cost_added: false }).eq('contact_name', contactName)
   }
 }

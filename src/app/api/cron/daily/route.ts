@@ -7,6 +7,7 @@ import { addDays, nzTodayDateString } from '@/lib/timesheets/formatNZ'
 import { syncXeroInvoices } from '@/lib/xero/invoices'
 import { syncXeroBills } from '@/lib/xero/bills'
 import { syncReseneCredits } from '@/lib/xero/credits'
+import { applyCreditsToJobs } from '@/lib/xero/creditCosts'
 import { tidyXeroDocuments } from '@/lib/xero/documents'
 import { sendRucAlerts } from '@/lib/fleet/rucAlerts'
 import { autoSendTimesheets, weeklyBudgetTrend } from '@/lib/automation/weekly'
@@ -54,6 +55,8 @@ export async function POST(request: NextRequest) {
   // to live on Jobs -> Xero credits) - before bills, so allocations show.
   await safely('reseneCredits', syncReseneCredits)
   await safely('xeroBills', syncXeroBills)
+  // After the bills sync, so a credit can follow its bill onto the job.
+  await safely('creditJobCosts', applyCreditsToJobs)
   // Suppliers' email logos out of Xero's Documents inbox.
   await safely('xeroDocuments', tidyXeroDocuments)
   // Diesels whose road user charges run out within a week (every day).

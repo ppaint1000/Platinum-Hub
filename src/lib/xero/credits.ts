@@ -246,7 +246,6 @@ export async function syncReseneCredits(): Promise<CreditsResult> {
       const date = day(d.DateString)
       const taxTypes = [...new Set((d.LineItems ?? []).map((l) => l.TaxType).filter((t): t is string => !!t))]
       const taxType = taxTypes[0] ?? DEFAULT_TAX
-      const base = { credit_date: date, amount, tax, tax_type: taxType }
 
       // The PDF: read once (dry run keeps what it found); in live it's also attached.
       const cachedPlan = prior?.plan as CreditPlan | null | undefined
@@ -265,6 +264,15 @@ export async function syncReseneCredits(): Promise<CreditsResult> {
         }
       }
       const pdfText = pdf?.text ?? ''
+      // What the job is found by when the credit has no bill on a job
+      // (creditCosts.ts): the draft's reference and lines, and the Customer
+      // PO number on Resene's PDF. Not the whole PDF - its dates would read
+      // as job numbers.
+      const po = pdfText.match(/Customer PO Number\s*\n?(?:\d{2}\/\d{2}\/\d{4}\s+)?(\S+)/i)?.[1] ?? null
+      const matchText =
+        [d.Reference, d.InvoiceNumber, ...(d.LineItems ?? []).map((l) => l.Description), po].filter(Boolean).join(' ') ||
+        ((prior?.match_text as string | null) ?? null)
+      const base = { credit_date: date, amount, tax, tax_type: taxType, match_text: matchText }
       const fromDraft = found(CREDIT_RE, d.InvoiceNumber, d.Reference)
       const credits = fromDraft.length ? fromDraft : found(CREDIT_RE, pdfText)
       const creditNumber = credits.length === 1 ? credits[0] : ((prior?.credit_number as string | null) ?? null)

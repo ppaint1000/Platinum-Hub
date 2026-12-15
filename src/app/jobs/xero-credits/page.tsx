@@ -8,7 +8,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { Panel } from "@/components/ui";
 import { money } from "@/lib/jobs/jobFinance";
 import { getCreditsMode, type BillOption, type CreditPlan } from "@/lib/xero/credits";
-import { ModeAndCheck, ReviewActions } from "./controls";
+import { creditJobs, type CreditRow } from "@/lib/xero/creditCosts";
+import { CreditJobPicker, ModeAndCheck, ReviewActions } from "./controls";
 
 type Row = {
   id: string;
@@ -29,6 +30,11 @@ type Row = {
   pdf_attached: boolean;
   resolved_at: string | null;
   updated_at: string;
+  contact_name: string | null;
+  match_text: string | null;
+  job_id: string | null;
+  job_cost_added: boolean | null;
+  job_overhead: boolean | null;
 };
 
 const draftUrl = (id: string) => `https://go.xero.com/AccountsPayable/Edit.aspx?InvoiceID=${id}`;
@@ -59,10 +65,17 @@ export default async function XeroCreditsPage() {
   await requireAdmin();
   const db = createAdminClient();
   const mode = await getCreditsMode();
-  const [{ data: rows }, { data: conn }] = await Promise.all([
+  const [{ data: rows }, { data: conn }, { data: jobs }] = await Promise.all([
     db.from("xero_supplier_credits").select("*").order("credit_date", { ascending: false }).limit(300).returns<Row[]>(),
     db.from("xero_connection").select("resene_credits_checked_at").eq("id", 1).maybeSingle(),
+    db
+      .from("jobs")
+      .select("id, job_number, name, client:clients(name)")
+      .in("status", ["won", "scheduled", "in_progress", "complete", "invoiced", "paid"])
+      .order("job_number", { ascending: false })
+      .returns<{ id: string; job_number: string | null; name: string; client: { name: string } | null }[]>(),
   ]);
+  const jobOptions = (jobs ?? []).map((j) => ({ id: j.id, label: `${j.job_number ?? ""} ${j.name}${j.client?.name ? ` (${j.client.name})` : ""}`.trim() }));
   const all = rows ?? [];
   const wouldDo = all.filter((r) => r.status === "dry_run" && !r.resolved_at);
   const review = all.filter(
@@ -70,6 +83,10 @@ export default async function XeroCreditsPage() {
   );
   const done = all.filter((r) => r.status === "allocated" || (r.status === "created" && r.resolved_at)).slice(0, 40);
   const checkedAt = conn?.resene_credits_checked_at as string | null | undefined;
+  // Job costs: credit notes made (any age, newest first), and dry-run rows.
+  const onJobs = all.filter((r) => r.xero_credit_note_id && ["created", "allocated"].includes(r.status)).slice(0, 60);
+  const jobOf = await creditJobs([...wouldDo, ...onJobs].map(asCreditRow));
+  const exGst = (r: Row) => money(Number(r.amount ?? 0) - Number(r.tax ?? 0), true);
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-8 p-4 sm:p-8">
@@ -80,7 +97,7 @@ export default async function XeroCreditsPage() {
         <h1 className="mt-2 text-3xl font-bold text-ink">Xero credits</h1>
         <p className="mt-1 max-w-3xl text-sm text-ink-soft">
           Resene&apos;s emailed credits land in Xero as draft bills with a minus total. Each morning the Hub makes each one a single supplier credit note (GST
-          included, 411 Purchases – Paint, Resene&apos;s PDF attached), deletes the draft, and allocates the credit to the bill it reverses. Only Resene Paints,
+          included, 411 Purchases – Paint, Resene&apos;s PDF attached), deletes the draft, and allocates the credit to the bill it reverses, and takes it off that job&apos;s actual costs. Only Resene Paints,
           only minus drafts.
         </p>
         <p className="mt-2 text-sm">
@@ -136,6 +153,8 @@ export default async function XeroCreditsPage() {
                         ) : (
                           <span className="block text-amber-700">Leave unallocated: {r.plan?.allocateReason}</span>
                         )}
+                        <span className="mt-1 block">Take {exGst(r)} excl GST off the job&apos;s costs:</span>
+                        <CreditJobPicker rowId={r.id} current={r.job_overhead ? { label: "Not a job cost", how: "marked by hand" } : (jobOf.get(r.id) ?? null)} jobOptions={jobOptions} />
                       </td>
                     </tr>
                   ))}
@@ -197,6 +216,34 @@ export default async function XeroCreditsPage() {
       </section>
 
       <section>
+        <h2 className="mb-2 text-lg font-semibold text-ink">Job costs</h2>
+        <p className="mb-2 max-w-3xl text-sm text-ink-soft">
+          Each credit note comes off a job&apos;s actual costs (excl GST): the job of the bill it goes against, else the job or order number on the credit. One
+          with no job waits here for you to pick.
+        </p>
+        {onJobs.length === 0 ? (
+          <Panel className="p-5 text-sm text-ink-soft">No credit notes made yet.</Panel>
+        ) : (
+          <Panel className="divide-y divide-line">
+            {onJobs.map((r) => {
+              const job = r.job_overhead ? { label: "Not a job cost", how: "marked by hand" } : (jobOf.get(r.id) ?? null);
+              return (
+                <div key={r.id} className="flex flex-wrap items-start gap-x-4 gap-y-1 px-4 py-2.5 text-sm">
+                  <span className="w-24 text-ink-soft">{nzDate(r.credit_date)}</span>
+                  <span className="w-28 font-mono">{r.credit_number}</span>
+                  <span className="w-28 text-right tabular-nums">-{exGst(r)}</span>
+                  <div className="min-w-64 flex-1">
+                    <CreditJobPicker rowId={r.id} current={job} jobOptions={jobOptions} />
+                    {job && !r.job_overhead && !r.job_cost_added && <p className="text-xs text-ink-faint">Goes on the job at the next check.</p>}
+                  </div>
+                </div>
+              );
+            })}
+          </Panel>
+        )}
+      </section>
+
+      <section>
         <h2 className="mb-2 text-lg font-semibold text-ink">Done recently</h2>
         {done.length === 0 ? (
           <Panel className="p-5 text-sm text-ink-soft">None yet.</Panel>
@@ -226,4 +273,25 @@ export default async function XeroCreditsPage() {
       </section>
     </div>
   );
+}
+
+function asCreditRow(r: Row): CreditRow {
+  return {
+    id: r.id,
+    contact_name: r.contact_name,
+    credit_number: r.credit_number,
+    original_invoice_number: r.original_invoice_number,
+    credit_date: r.credit_date,
+    amount: r.amount,
+    tax: r.tax,
+    status: r.status,
+    xero_credit_note_id: r.xero_credit_note_id,
+    allocated_bill_id: r.allocated_bill_id,
+    allocated_bill_number: r.allocated_bill_number,
+    plan: r.plan,
+    match_text: r.match_text,
+    job_id: r.job_id,
+    job_cost_added: !!r.job_cost_added,
+    job_overhead: !!r.job_overhead,
+  };
 }

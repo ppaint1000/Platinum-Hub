@@ -1,4 +1,4 @@
-// What's been billed against order numbers: Xero bills that came in on a
+// What's been billed against order numbers: Xero bills (less credits) that came in on a
 // logged order number (job_actual_costs.order_number, set by the bills
 // sync - see supabase/order_bill_links.sql), and uploaded supplier invoices
 // whose Customer PO number is the order number. Amounts are excl. GST, the
@@ -8,7 +8,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 
 export type BilledLine = {
   id: string;
-  kind: "Xero bill" | "Supplier invoice";
+  kind: "Xero bill" | "Xero credit" | "Supplier invoice";
   label: string;
   date: string | null;
   amount: number;
@@ -30,7 +30,8 @@ export async function billedAgainstOrders(orderNumbers: (string | null | undefin
   const db = createAdminClient();
   const [bills, invoices] = await Promise.all([
     // Errors (e.g. order_bill_links.sql not run yet) just mean no bills shown.
-    db.from("job_actual_costs").select("id, description, amount, incurred_at, order_number").eq("source", "xero_bill").in("order_number", numbers),
+    // Resene credits (minus, excl GST) sit with the order's bills - lib/xero/creditCosts.ts.
+    db.from("job_actual_costs").select("id, description, amount, incurred_at, order_number, source").in("source", ["xero_bill", "xero_credit"]).in("order_number", numbers),
     db
       .from("supplier_invoices")
       .select("id, invoice_number, invoice_date, subtotal, total, customer_po_number, supplier:suppliers(name), lines:supplier_invoice_lines(id, line_no, item_code, description, quantity, subtotal)")
@@ -40,7 +41,7 @@ export async function billedAgainstOrders(orderNumbers: (string | null | undefin
   for (const b of bills.data ?? []) {
     add(orderKey(b.order_number as string), {
       id: b.id as string,
-      kind: "Xero bill",
+      kind: b.source === "xero_credit" ? "Xero credit" : "Xero bill",
       label: (b.description as string | null) ?? "Supplier bill",
       date: (b.incurred_at as string | null) ?? null,
       amount: Number(b.amount ?? 0),
