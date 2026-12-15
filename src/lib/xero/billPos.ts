@@ -2,8 +2,8 @@
 // matched by the order number printed on the supplier's PDF. Xero's copy of
 // their bills has no reference, so the order number logged under "Log an
 // order" never matched; it's only on the PDF. Resene: the Customer PO Number
-// (fixed layout). Aalto (layout not yet seen): a number next to an "Order",
-// "PO" or "Ref" label.
+// (fixed layout). Aalto: "Order No." is a column heading; its value comes out
+// of the PDF just before the invoice number (seen on invoice 562664).
 //
 //   readWaitingBillPos(): reads the PDF of waiting bills from those suppliers not read yet
 //     (two Xero calls each, at most PER_RUN a run - Xero's free plan allows
@@ -24,9 +24,18 @@ const PER_RUN = 40
 // Supplier (Xero contact name) -> how its order number is read off the PDF.
 const READERS: Record<string, (text: string) => string | null> = {
   [RESENE_CONTACT]: (t) => poFromText(t),
-  Aalto: (t) => labelledRefs(t).join(' ') || null,
+  Aalto: (t) => aaltoOrder(t) ?? (labelledRefs(t).join(' ') || null),
 }
 const norm = (s: string | null | undefined) => (s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
+
+// Aalto's PDF text runs "... Order No. Invoice Number: 9259 562664 Code ...":
+// the order number, then the invoice number. With no order number there's
+// only the invoice number before "Code".
+export function aaltoOrder(text: string): string | null {
+  const m = text.match(/Invoice Number:\s*([\s\S]*?)\s*(\d{5,})\s+Code\b/)
+  const order = m?.[1]?.replace(/\s+/g, ' ').trim()
+  return order && order.length <= 30 ? order.split(' ')[0] : null
+}
 
 // Numbers/codes right after an order-type label, e.g. "Order No: 4512",
 // "Your Ref 26-112", "PO# ABC12". Several may come back; each is tried.
