@@ -13,6 +13,9 @@ import { OnSiteNow, type OnSitePerson } from "@/components/jobs/OnSiteNow";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { billedAgainstOrders, orderKey } from "@/lib/orders/billed";
 import { BilledLines } from "@/components/orders/BilledLines";
+import { JobTypePanel, type ChargeUpBillingRow } from "@/components/jobs/JobTypePanel";
+import { contractValueFor, jobTypeLabel, SUBCONTRACT_CATEGORY_KEY, type JobType } from "@/lib/jobs/jobType";
+import { loadChargeUpSheets } from "@/lib/jobs/chargeUp";
 
 type JobRow = {
   id: string;
@@ -28,10 +31,17 @@ type JobRow = {
   completed_at: string | null;
   client: { name: string } | null;
   lead: { full_name: string } | null;
+  job_type: JobType;
+  subcontractor_name: string | null;
+  subcontract_amount: number | null;
+  charge_out_rate: number | null;
+  charge_up_markup_pct: number | null;
+  charge_up_cap: number | null;
 };
 
 type BudgetRow = {
   category_id: string;
+  category_key: string;
   category_label: string;
   budgeted_amount: number;
   actual_amount: number;
@@ -105,13 +115,13 @@ export default async function JobOverviewPage({ params }: { params: Promise<{ id
       supabase
         .from("jobs")
         .select(
-          "id, job_number, name, description, status, quoted_sell_total, quoted_hours, lead_source, quoted_at, won_at, completed_at, client:clients(name), lead:profiles!lead_by_user_id(full_name)"
+          "id, job_number, name, description, status, quoted_sell_total, quoted_hours, lead_source, quoted_at, won_at, completed_at, client:clients(name), lead:profiles!lead_by_user_id(full_name), job_type, subcontractor_name, subcontract_amount, charge_out_rate, charge_up_markup_pct, charge_up_cap"
         )
         .eq("id", id)
         .single<JobRow>(),
       supabase
         .from("job_budget_vs_actual")
-        .select("category_id, category_label, budgeted_amount, actual_amount")
+        .select("category_id, category_key, category_label, budgeted_amount, actual_amount")
         .eq("job_id", id)
         .order("sort_order")
         .returns<BudgetRow[]>(),
@@ -204,8 +214,35 @@ export default async function JobOverviewPage({ params }: { params: Promise<{ id
 
   const v = variationTotals(variations);
   const quoted = Number(job.quoted_sell_total ?? 0);
-  const contractValue = quoted + v.approvedAmount;
   const claimed = claims.reduce((s, c) => s + c.amount, 0);
+  // Charge-up: what it has earned so far is the contract value (lib/jobs/jobType.ts).
+  // Bills are admin-only by RLS - read with the service role, like orders above.
+  const chargeUp = job.job_type === "charge_up" ? (await loadChargeUpSheets(admin, [job])).get(job.id) ?? null : null;
+  const contractValue = contractValueFor(job.job_type, quoted + v.approvedAmount, chargeUp, claimed);
+  const { data: billingRows } =
+    job.job_type === "charge_up"
+      ? await admin
+          .from("job_charge_up_billings")
+          .select("id, billed_on, hours, materials_cost, total, xero_invoice_id")
+          .eq("job_id", id)
+          .order("billed_on", { ascending: false })
+          .returns<{ id: string; billed_on: string; hours: number; materials_cost: number; total: number; xero_invoice_id: string | null }[]>()
+      : { data: [] };
+  const billings: ChargeUpBillingRow[] = (billingRows ?? []).map((b) => ({
+    id: b.id,
+    billedOn: b.billed_on,
+    hours: Number(b.hours),
+    materialsCost: Number(b.materials_cost),
+    total: Number(b.total),
+    inXero: !!b.xero_invoice_id,
+  }));
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  const { data: me } = await supabase.from("profiles").select("role").eq("id", user?.id ?? "").maybeSingle<{ role: string }>();
+  const isAdmin = me?.role === "admin";
+  const rowFor = (key: string) => (budgetRows ?? []).find((r) => r.category_key === key);
+  const isChargeUp = job.job_type === "charge_up";
 
   // Budget by category, with approved variations' cost budget added on.
   const categories = (budgetRows ?? [])
@@ -223,6 +260,21 @@ export default async function JobOverviewPage({ params }: { params: Promise<{ id
   const hoursActual = Number(totals?.hours_actual ?? 0);
   const waitingHours = Number(hoursWaiting ?? 0);
   const { profit, margin, estimated } = jobMargin({ quoted: contractValue, budgeted: budgetTotal, actual: Number(totals?.actual_total ?? 0) });
+  // Subcontracted: the lump sum (Subcontractors budget) beside our own painters' Labour.
+  const labourRow = rowFor("labour");
+  const subbiesRow = rowFor(SUBCONTRACT_CATEGORY_KEY);
+  const subcontract =
+    job.job_type === "subcontract"
+      ? {
+          name: job.subcontractor_name,
+          amount: Number(job.subcontract_amount ?? 0),
+          paid: Number(subbiesRow?.actual_amount ?? 0),
+          ownHours: hoursActual,
+          ownHoursBudget: hoursBudget,
+          ownWages: Number(labourRow?.actual_amount ?? 0),
+          ownWagesBudget: Number(labourRow?.budgeted_amount ?? 0) + (labourRow ? v.budgetByCategory.get(labourRow.category_id) ?? 0 : 0),
+        }
+      : null;
 
   const healthItems: HealthItem[] = ["won", "scheduled", "in_progress", "complete", "invoiced", "paid"].includes(job.status)
     ? [
@@ -258,9 +310,9 @@ export default async function JobOverviewPage({ params }: { params: Promise<{ id
       <div className="grid gap-6 xl:grid-cols-2">
         <Card title="Job financials" action={<CardLink href={`/jobs/${id}/invoicing`}>Invoicing →</CardLink>}>
           <div className="mb-5 grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <Detail label="Contract value">{money(contractValue)}</Detail>
+            <Detail label={isChargeUp ? "Earned to date" : "Contract value"}>{money(contractValue)}</Detail>
             <Detail label="Claimed">{money(claimed)}</Detail>
-            <Detail label="Left to claim">{money(Math.max(0, contractValue - claimed))}</Detail>
+            <Detail label={isChargeUp ? "Not invoiced yet" : "Left to claim"}>{money(Math.max(0, contractValue - claimed))}</Detail>
             <Detail label={estimated ? "Est. margin" : "Margin"}>
               {margin != null ? (
                 <span style={{ color: margin < 0 ? RED : undefined }}>
@@ -281,9 +333,9 @@ export default async function JobOverviewPage({ params }: { params: Promise<{ id
           <div className="space-y-5">
             <Progress
               share={contractValue > 0 ? claimed / contractValue : 0}
-              label="of contract value claimed"
+              label={isChargeUp ? "of earned to date claimed" : "of contract value claimed"}
               left={`Claimed ${money(claimed)}`}
-              right={`Contract ${money(contractValue)}`}
+              right={`${isChargeUp ? "Earned" : "Contract"} ${money(contractValue)}`}
               over={claimed > contractValue && contractValue > 0}
             />
             <Progress
@@ -294,7 +346,9 @@ export default async function JobOverviewPage({ params }: { params: Promise<{ id
               over={budgetTotal > 0 && actualTotal > budgetTotal}
             />
           </div>
-          {v.approvedAmount !== 0 || v.pendingAmount !== 0 ? (
+          {isChargeUp ? (
+            <p className="mt-4 text-xs text-ink-soft">Charge-up: earned = approved hours x charge-out rate + costs with markup (see Pricing).</p>
+          ) : v.approvedAmount !== 0 || v.pendingAmount !== 0 ? (
             <p className="mt-4 text-xs text-ink-soft">
               Quote {money(quoted)}
               {v.approvedAmount !== 0 && ` + approved variations ${money(v.approvedAmount)}`}
@@ -309,6 +363,12 @@ export default async function JobOverviewPage({ params }: { params: Promise<{ id
               <StatusLabel status={job.status} />
             </Detail>
             <Detail label="Job number">{job.job_number ?? "—"}</Detail>
+            <Detail label="Pricing">
+              {jobTypeLabel(job.job_type)}
+              {job.job_type === "subcontract" && job.subcontractor_name && (
+                <span className="block text-xs font-normal text-ink-soft">{job.subcontractor_name}</span>
+              )}
+            </Detail>
             <Detail label="Client">{job.client?.name ?? "—"}</Detail>
             <Detail label="Sales person">{job.lead?.full_name ?? "—"}</Detail>
             <Detail label="Site">
@@ -328,6 +388,26 @@ export default async function JobOverviewPage({ params }: { params: Promise<{ id
           </dl>
           {job.description && <p className="mt-4 border-t border-line pt-3 text-sm text-ink-soft">{job.description}</p>}
         </Card>
+
+        <div className={job.job_type === "quoted" ? "" : "xl:col-span-2"}>
+          <JobTypePanel
+            jobId={id}
+            jobType={job.job_type}
+            canEdit={isAdmin}
+            initial={{
+              subcontractorName: job.subcontractor_name,
+              subcontractAmount: job.subcontract_amount != null ? Number(job.subcontract_amount) : null,
+              labourBudget: Number(labourRow?.budgeted_amount ?? 0),
+              quotedHours: job.quoted_hours != null ? Number(job.quoted_hours) : null,
+              chargeOutRate: job.charge_out_rate != null ? Number(job.charge_out_rate) : null,
+              markupPct: job.charge_up_markup_pct != null ? Number(job.charge_up_markup_pct) : null,
+              cap: job.charge_up_cap != null ? Number(job.charge_up_cap) : null,
+            }}
+            subcontract={subcontract}
+            chargeUp={chargeUp}
+            billings={billings}
+          />
+        </div>
 
         <Card title="Budget" action={<CardLink href={`/jobs/${id}/costs`}>Budget & costs →</CardLink>}>
           {categories.length === 0 ? (

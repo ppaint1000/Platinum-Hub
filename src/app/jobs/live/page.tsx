@@ -10,6 +10,8 @@ import { jobStatusLabel } from "@/design/tailwind.tokens";
 import { CheckXeroButton } from "@/components/jobs/CheckXeroButton";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { JobStatus } from "@/lib/jobs/status";
+import { contractValueFor, jobTypeLabel } from "@/lib/jobs/jobType";
+import { loadChargeUpSheets } from "@/lib/jobs/chargeUp";
 
 type JobRow = {
   id: string;
@@ -22,6 +24,11 @@ type JobRow = {
   lead_by_user_id: string | null;
   client: { name: string } | null;
   lead: { full_name: string } | null;
+  job_type: string | null;
+  subcontractor_name: string | null;
+  charge_out_rate: number | null;
+  charge_up_markup_pct: number | null;
+  charge_up_cap: number | null;
 };
 
 type BudgetRow = { job_id: string; category_id: string; category_key: string; budgeted_amount: number; actual_amount: number };
@@ -73,7 +80,7 @@ export default async function LiveJobsPage({
 
   const { data: allJobs } = await supabase
     .from("jobs")
-    .select("id, job_number, name, status, quoted_sell_total, quoted_hours, client_id, lead_by_user_id, client:clients(name), lead:profiles!lead_by_user_id(full_name)")
+    .select("id, job_number, name, status, quoted_sell_total, quoted_hours, client_id, lead_by_user_id, client:clients(name), lead:profiles!lead_by_user_id(full_name), job_type, subcontractor_name, charge_out_rate, charge_up_markup_pct, charge_up_cap")
     .in("status", [...LIVE_STATUSES])
     .order("job_number", { ascending: false })
     .returns<JobRow[]>();
@@ -105,6 +112,8 @@ export default async function LiveJobsPage({
     fetchClaims(supabase, ids),
   ]);
 
+  // Charge-up jobs: what they have earned so far is their contract value.
+  const chargeUps = await loadChargeUpSheets(createAdminClient(), jobs);
   const budgetsByJob = groupBy(budgetRows ?? [], (r) => r.job_id);
   const totalsByJob = new Map((totals ?? []).map((t) => [t.job_id, t]));
   const variationsByJob = groupBy(variations, (v) => v.job_id);
@@ -113,8 +122,8 @@ export default async function LiveJobsPage({
 
   const rows = jobs.map((j) => {
     const v = variationTotals(variationsByJob.get(j.id) ?? []);
-    const contract = Number(j.quoted_sell_total ?? 0) + v.approvedAmount;
     const claimed = (claimsByJob.get(j.id) ?? []).reduce((s, c) => s + c.amount, 0);
+    const contract = contractValueFor(j.job_type, Number(j.quoted_sell_total ?? 0) + v.approvedAmount, chargeUps.get(j.id) ?? null, claimed);
     const groups = { labour: pair(), materials: pair(), access: pair(), other: pair() };
     for (const b of budgetsByJob.get(j.id) ?? []) {
       const g = groups[categoryGroup(b.category_key)];
@@ -280,6 +289,12 @@ export default async function LiveJobsPage({
                     </Link>
                     <span className="block text-xs text-ink-soft">
                       <span className="font-mono">{r.job.job_number ?? "—"}</span> · {r.job.client?.name ?? "No client"}
+                      {r.job.job_type && r.job.job_type !== "quoted" && (
+                        <span className="ml-1 rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-semibold text-sky-800">
+                          {jobTypeLabel(r.job.job_type)}
+                          {r.job.job_type === "subcontract" && r.job.subcontractor_name ? ` · ${r.job.subcontractor_name}` : ""}
+                        </span>
+                      )}
                       {r.pendingVariations > 0 && <span className="text-amber-700"> · {r.pendingVariations} variation{r.pendingVariations === 1 ? "" : "s"} waiting</span>}
                     </span>
                   </td>
@@ -321,7 +336,7 @@ export default async function LiveJobsPage({
         </Panel>
       )}
       <p className="mt-3 text-xs text-ink-soft">
-        Contract value = quote + approved variations. Used = actual as a % of budget (red over 100%). * margin from the budget - no costs recorded yet.
+        Contract value = quote + approved variations (charge-up jobs: hours x rate + costs with markup, earned so far). Used = actual as a % of budget (red over 100%). * margin from the budget - no costs recorded yet.
       </p>
     </div>
   );

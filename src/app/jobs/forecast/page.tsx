@@ -8,6 +8,8 @@ import { requireAppAccess } from "@/lib/auth/requireAppAccess";
 import { Panel, StatusLabel } from "@/components/ui";
 import { fetchClaims, fetchVariations, groupBy, LIVE_STATUSES, money, variationTotals } from "@/lib/jobs/jobFinance";
 import type { JobStatus } from "@/lib/jobs/status";
+import { loadChargeUpSheets } from "@/lib/jobs/chargeUp";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 type JobRow = {
   id: string;
@@ -16,6 +18,10 @@ type JobRow = {
   status: JobStatus;
   quoted_sell_total: number | null;
   client: { name: string } | null;
+  job_type: string | null;
+  charge_out_rate: number | null;
+  charge_up_markup_pct: number | null;
+  charge_up_cap: number | null;
 };
 
 const monthKey = (d: string) => d.slice(0, 7);
@@ -51,7 +57,7 @@ export default async function ForecastPage({ searchParams }: { searchParams: Pro
 
   const { data: jobRows } = await supabase
     .from("jobs")
-    .select("id, job_number, name, status, quoted_sell_total, client:clients(name)")
+    .select("id, job_number, name, status, quoted_sell_total, client:clients(name), job_type, charge_out_rate, charge_up_markup_pct, charge_up_cap")
     .in("status", [...LIVE_STATUSES])
     .returns<JobRow[]>();
   const jobs = jobRows ?? [];
@@ -64,13 +70,19 @@ export default async function ForecastPage({ searchParams }: { searchParams: Pro
       ? supabase.from("job_bookings").select("job_id, start_date, end_date").in("job_id", ids).returns<{ job_id: string; start_date: string; end_date: string }[]>()
       : Promise.resolve({ data: [] as { job_id: string; start_date: string; end_date: string }[] }),
   ]);
+  // Charge-up jobs are forecast at the larger of what they have earned so
+  // far and their quote or not-to-exceed figure (the best guess at the end).
+  const chargeUps = await loadChargeUpSheets(createAdminClient(), jobs);
   const variationsByJob = groupBy(variations, (v) => v.job_id);
   const claimsByJob = groupBy(claims, (c) => c.job_id);
   const bookingsByJob = groupBy(bookings ?? [], (b) => b.job_id);
 
   const rows = jobs
     .map((j) => {
-      const contract = Number(j.quoted_sell_total ?? 0) + variationTotals(variationsByJob.get(j.id) ?? []).approvedAmount;
+      const contract =
+        j.job_type === "charge_up"
+          ? Math.max(chargeUps.get(j.id)?.earned ?? 0, Number(j.charge_up_cap ?? 0) || Number(j.quoted_sell_total ?? 0))
+          : Number(j.quoted_sell_total ?? 0) + variationTotals(variationsByJob.get(j.id) ?? []).approvedAmount;
       const claimed = new Map<string, number>();
       let claimedTotal = 0;
       for (const c of claimsByJob.get(j.id) ?? []) {

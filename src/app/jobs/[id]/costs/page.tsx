@@ -15,6 +15,7 @@ import { JobBudgetTable, type CategoryBudgetRow } from "@/components/jobs/JobBud
 import { jobMargin } from "@/lib/jobs/margin";
 import { money } from "@/lib/jobs/jobFinance";
 import { fillBudgetFromCosting } from "@/lib/quotes/costingBudget";
+import { loadChargeUpSheets } from "@/lib/jobs/chargeUp";
 
 type BudgetVsActualRow = {
   category_id: string;
@@ -58,7 +59,18 @@ export default async function JobCostsPage({ params }: { params: Promise<{ id: s
     { data: hoursWaiting },
     { data: matchedPoNumbers },
   ] = await Promise.all([
-    supabase.from("jobs").select("quoted_sell_total, quoted_hours").eq("id", id).single<{ quoted_sell_total: number | null; quoted_hours: number | null }>(),
+    supabase
+      .from("jobs")
+      .select("quoted_sell_total, quoted_hours, job_type, charge_out_rate, charge_up_markup_pct, charge_up_cap")
+      .eq("id", id)
+      .single<{
+        quoted_sell_total: number | null;
+        quoted_hours: number | null;
+        job_type: string | null;
+        charge_out_rate: number | null;
+        charge_up_markup_pct: number | null;
+        charge_up_cap: number | null;
+      }>(),
     supabase
       .from("job_budget_vs_actual")
       .select("category_id, category_label, budgeted_amount, actual_amount, variance_amount")
@@ -138,8 +150,11 @@ export default async function JobCostsPage({ params }: { params: Promise<{ id: s
     (acc, r) => ({ budgeted: acc.budgeted + Number(r.budgeted_amount), actual: acc.actual + Number(r.actual_amount) }),
     { budgeted: 0, actual: 0 }
   );
+  // A charge-up job's "quoted" is what it has earned so far.
+  const chargeUp =
+    job?.job_type === "charge_up" ? (await loadChargeUpSheets(admin, [{ ...job, id }])).get(id) ?? null : null;
   const { profit, margin, estimated } = jobMargin({
-    quoted: job?.quoted_sell_total ?? 0,
+    quoted: chargeUp ? chargeUp.earned : job?.quoted_sell_total ?? 0,
     budgeted: totals.budgeted,
     actual: Number(jobTotals?.actual_total ?? 0),
   });
@@ -170,7 +185,11 @@ export default async function JobCostsPage({ params }: { params: Promise<{ id: s
   return (
     <div>
       <div className="mb-4 flex flex-wrap gap-y-4 border-b border-line pb-6">
-        <SummaryStat label="Quoted" value={job?.quoted_sell_total != null ? money(job.quoted_sell_total) : "—"} />
+        {chargeUp ? (
+          <SummaryStat label="Earned (charge-up)" value={money(chargeUp.earned)} />
+        ) : (
+          <SummaryStat label="Quoted" value={job?.quoted_sell_total != null ? money(job.quoted_sell_total) : "—"} />
+        )}
         <SummaryStat label="Budgeted" value={money(totals.budgeted)} />
         <SummaryStat label="Actual" value={money(totals.actual)} />
         <div>
