@@ -65,6 +65,9 @@ async function clockInOrder(admin: ReturnType<typeof createAdminClient>, siteRow
 type OpenEntrySite = {
   id: string
   name: string
+  job_id: string | null
+  is_office: boolean | null
+  is_travel: boolean | null
   extent_of_work_filename: string | null
   safety_plan_filename: string | null
   customers: CustomerRelation
@@ -119,7 +122,7 @@ export default async function ClockPage() {
       supabase
         .from('timesheet_entries')
         .select(
-          'id, clock_in_at, sites(id, name, extent_of_work_filename, safety_plan_filename, customers:clients(name))'
+          'id, clock_in_at, sites(id, name, job_id, is_office, is_travel, extent_of_work_filename, safety_plan_filename, customers:clients(name))'
         )
         .eq('user_id', profile.id)
         .is('clock_out_at', null)
@@ -220,6 +223,8 @@ export default async function ClockPage() {
         hasExtentOfWork: Boolean(openEntrySite?.extent_of_work_filename),
         hasSafetyPlan: Boolean(openEntrySite?.safety_plan_filename),
         extraDocuments: openEntrySite ? (extraDocsBySite.get(openEntrySite.id) ?? []) : [],
+        // Supervisors leaving a job's site give a site visit report (PM KPIs).
+        needsVisitReport: canSwitch && Boolean(openEntrySite?.job_id) && !openEntrySite?.is_office && !openEntrySite?.is_travel,
       }
     : null
 

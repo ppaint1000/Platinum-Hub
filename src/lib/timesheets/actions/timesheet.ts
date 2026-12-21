@@ -9,6 +9,7 @@ import { sendTimesheetConfirmationEmail } from '@/lib/timesheets/email/confirmTi
 import { sendClockOutNoteAlert } from '@/lib/timesheets/email/clockReminders'
 import { after } from 'next/server'
 import { headers } from 'next/headers'
+import { asksForVisitReport, jobForEntry, saveVisitReport, visitReportError, type VisitReport } from '@/lib/kpi/visits'
 
 type Coords = { lat: number | null; lng: number | null }
 type ActionResult = { error?: string } | undefined
@@ -98,6 +99,7 @@ export async function switchSite(
     entryId: string
     siteId: string
     notes?: string
+    visit?: VisitReport
     safetyAcknowledged?: boolean
     deviceId?: string
     deviceLabel?: string
@@ -119,6 +121,13 @@ export async function switchSite(
     return { error: "You're not clocked in any more - clock in at the next site." }
   }
   if (current.site_id === input.siteId) return { error: "You're already on that site." }
+
+  // Leaving a job's site: the site visit report is required.
+  const leavingJobId = asksForVisitReport(profile.role) ? await jobForEntry(current.id, profile.id) : null
+  if (leavingJobId) {
+    const visitError = visitReportError(input.visit)
+    if (visitError) return { error: visitError }
+  }
 
   const { data: site } = await supabase
     .from('sites')
@@ -180,6 +189,12 @@ export async function switchSite(
       .eq('user_id', profile.id)
     revalidatePath('/timesheets/clock')
     return { error: openError.code === '23505' ? "You're already clocked in somewhere else - check My Timesheet." : openError.message }
+  }
+
+  if (leavingJobId && input.visit) {
+    const saveError = await saveVisitReport(leavingJobId, profile.id, input.visit)
+    if (saveError) console.error('site visit report:', saveError)
+    revalidatePath('/kpi')
   }
 
   if (notes) {
@@ -258,6 +273,7 @@ export async function clockOut(
   input: {
     entryId: string
     notes: string
+    visit?: VisitReport
     breakMinutes: number
     clockOutAt: string
     deviceId?: string
@@ -266,6 +282,13 @@ export async function clockOut(
 ): Promise<{ error?: string; clockedOutAt?: string; stillRunning?: number } | undefined> {
   const profile = await getCurrentProfile()
   const supabase = await createClient()
+
+  // Leaving a job's site: the site visit report is required.
+  const leavingJobId = asksForVisitReport(profile.role) ? await jobForEntry(input.entryId, profile.id) : null
+  if (leavingJobId) {
+    const visitError = visitReportError(input.visit)
+    if (visitError) return { error: visitError }
+  }
 
   // A supervisor who switched sites today: the lunch break goes on their
   // longest site visit of the day (it's asked once, at the end).
@@ -319,6 +342,12 @@ export async function clockOut(
       .update({ break_minutes: Math.max(0, Math.round(input.breakMinutes)) })
       .eq('id', breakEntryId)
       .eq('user_id', profile.id)
+  }
+
+  if (leavingJobId && input.visit) {
+    const saveError = await saveVisitReport(leavingJobId, profile.id, input.visit)
+    if (saveError) console.error('site visit report:', saveError)
+    revalidatePath('/kpi')
   }
 
   // Confirm nothing is still running for them (any other shift left open).

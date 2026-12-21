@@ -13,6 +13,7 @@ import {
   CalendarDays,
   CalendarX,
   ChevronDown,
+  ClipboardCheck,
   Clock,
   Kanban,
   PieChart,
@@ -59,6 +60,7 @@ export const ADMIN_NAV: NavItem[] = [
   { href: "/jobs/invoices", label: "Invoices", icon: Receipt, group: "Suppliers" },
   { href: "/timesheets/admin", label: "Timesheets", icon: Clock, group: "Team" },
   { href: "/absences", label: "Absences", icon: CalendarX, group: "Team" },
+  { href: "/kpi", label: "PM KPIs", icon: ClipboardCheck, group: "Team" },
   { href: "/users", label: "Users", icon: Users, group: "Team" },
   { href: "/safety", label: "Safety", icon: ShieldCheck, group: "Team" },
   { href: "/fleet", label: "Fleet", icon: Truck },
@@ -103,6 +105,8 @@ export function staffNav(access: {
   if (access.measures) items.push({ href: "/site-measures", label: "Measures", icon: Ruler });
   if (access.costing) items.push({ href: "/costing", label: "Costing", icon: Calculator });
   if (access.production) items.push({ href: "/production", label: "Production", icon: Kanban });
+  // PM KPIs (daily site visits + weekly checklist) go with the Production tick.
+  if (access.production) items.push({ href: "/kpi", label: "PM KPIs", icon: ClipboardCheck });
   if (access.schedule) items.push({ href: "/schedule", label: "Schedule", icon: CalendarDays });
   if (access.timesheets) {
     items.push({ href: "/timesheets/clock", label: "Clock in", icon: Clock });
