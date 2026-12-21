@@ -6,6 +6,7 @@ import { requireAdmin } from "@/lib/auth/requireAdmin";
 import { deleteSite } from "@/lib/timesheets/actions/sites";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { salesCreditFields } from "@/lib/jobs/salesCredit";
+import { notifyJobCompletedAction } from "./notify-actions";
 
 // Lets someone add a job straight into the pipeline without it coming
 // through a Measures quote — e.g. a job assessed on-site and priced by
@@ -274,17 +275,25 @@ export async function setLeadSourceAction(jobIds: string[], leadSource: string) 
 
 // Archive a job (or bring it back). Archived jobs drop off the Jobs list,
 // the Production board, the dashboard and the daily alerts, and their
-// clock-in sites are closed - and stay closed even if the job was left In
-// progress. Hours, costs and claims are kept. Admin-only.
+// clock-in sites are closed. Hours, costs and claims are kept. Admin-only.
+// The jobs_complete_archive trigger (supabase/jobs_complete_archive.sql)
+// marks a Won / Scheduled / In progress job Complete when it's archived,
+// and archives any job that becomes Complete.
 export async function setJobArchivedAction(jobId: string, archived: boolean) {
   const supabase = await requireAdmin();
+  const { data: before } = await supabase.from("jobs").select("status").eq("id", jobId).single<{ status: string }>();
   const { data: updated, error } = await supabase
     .from("jobs")
     .update({ archived_at: archived ? new Date().toISOString() : null })
     .eq("id", jobId)
-    .select("id");
+    .select("id, status");
   if (error) return { error: error.message };
   if (!updated?.length) return { error: "Job could not be updated." };
+  // Archiving moved it to Complete - send the same "Ready to invoice"
+  // notice and client reminders as Mark as complete does.
+  if (archived && before?.status !== "complete" && updated[0].status === "complete") {
+    await notifyJobCompletedAction(jobId);
+  }
   if (archived) {
     const { error: siteError } = await createAdminClient().from("sites").update({ is_active: false }).eq("job_id", jobId);
     if (siteError) return { error: `Archived, but its clock-in site couldn't be closed: ${siteError.message}` };

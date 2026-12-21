@@ -44,7 +44,7 @@ export function ArchiveJobButton({ jobId, jobName, archived }: { jobId: string; 
       {open && (
         <ConfirmDialog
           title="Archive this job?"
-          message={`“${jobName}” will be hidden from the Jobs list and the Production board, and its clock-in site will be closed. Nothing is deleted - its hours, costs and invoices stay, and you can unarchive it from Jobs → Show archived.`}
+          message={`“${jobName}” will be hidden from the Jobs list and the Production board, and its clock-in site will be closed. If it's still Won, Scheduled or In progress it will be marked Complete. Nothing is deleted - its hours, costs and invoices stay, and you can unarchive it from Jobs → Show archived.`}
           confirmLabel="Archive"
           confirmingLabel="Archiving…"
           confirming={busy}
