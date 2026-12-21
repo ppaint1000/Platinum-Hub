@@ -82,13 +82,33 @@ type OpenEntryRow = {
 const pillClass =
   'rounded-lg bg-gray-300 px-3 py-1.5 text-xs font-medium text-gray-800 transition-colors hover:bg-gray-400'
 
-export default async function ClockPage() {
+export default async function ClockPage({ searchParams }: { searchParams: Promise<{ practice?: string; as?: string }> }) {
   const profile = await getCurrentProfile()
+  // Practice mode (admins only): someone's clock screen with nothing saved.
+  const params = await searchParams
+  const practice = profile.role === 'admin' && params.practice === '1'
   const supabase = await createClient()
   // Jobs tables are admin-only RLS in the Hub, so a painter's own session
   // can't read job status at all — the admin client is only used here to
   // resolve which sites are clockable, never to expose job financials.
   const admin = createAdminClient()
+
+  // Practice: whose login to try (any active staff member; default yourself).
+  type StaffOption = { id: string; full_name: string; role: string }
+  const { data: staffRows } = practice
+    ? await admin
+        .from('profiles')
+        .select('id, full_name, role')
+        .is('deleted_at', null)
+        .or('is_active.is.null,is_active.eq.true')
+        .order('full_name')
+        .returns<StaffOption[]>()
+    : { data: [] as StaffOption[] }
+  const practiceAs = practice ? ((staffRows ?? []).find((p) => p.id === params.as) ?? null) : null
+  // Whose screen this is: the person being practised as, or the viewer.
+  const viewerId = practiceAs?.id ?? profile.id
+  const viewerRole = practiceAs?.role ?? profile.role
+  const viewerName = practiceAs?.full_name ?? profile.full_name
 
   // Painters land here, not the Hub, so anyone with Fleet access gets a
   // direct "Log fuel" button rather than having to find it via Hub -> Fleet.
@@ -104,7 +124,7 @@ export default async function ClockPage() {
 
   // Supervisors (and admins) can switch sites during the day without
   // clocking off; they see today's site visits under the clock.
-  const canSwitch = profile.role === 'supervisor' || profile.role === 'admin'
+  const canSwitch = viewerRole === 'supervisor' || viewerRole === 'admin'
   const dayStart = new Date(`${nzDay(new Date().toISOString())}T00:00:00+13:00`)
   dayStart.setUTCHours(dayStart.getUTCHours() - 1) // either side of daylight saving; filtered to NZ today below
 
@@ -129,10 +149,10 @@ export default async function ClockPage() {
         .order('clock_in_at', { ascending: false })
         .limit(1)
         .maybeSingle<OpenEntryRow>(),
-      supabase
+      (practiceAs ? admin : supabase)
         .from('site_safety_acknowledgements')
         .select('site_id')
-        .eq('user_id', profile.id),
+        .eq('user_id', viewerId),
       supabase.from('site_documents').select('id, site_id, name').order('created_at'),
       canSwitch
         ? supabase
@@ -205,6 +225,8 @@ export default async function ClockPage() {
     hasSafetyPlan: Boolean(s.safety_plan_filename),
     safetyAcknowledged: acknowledgedSiteIds.has(s.id),
     extraDocuments: extraDocsBySite.get(s.id) ?? [],
+    // Job sites (not the office or Travel) ask supervisors for a visit report.
+    needsVisitReport: canSwitch && !pinnedIds.has(s.id),
   }))
 
   const openEntrySite = openEntryRow?.sites
@@ -233,8 +255,60 @@ export default async function ClockPage() {
       <HubTopBar activeHref="/timesheets/clock" />
       <main className="relative flex flex-1 flex-col items-center justify-center gap-6 p-4">
         <Watermark />
-        <p className="text-sm text-black/60">Signed in as {profile.full_name}</p>
-        <ClockWidget sites={sites} openEntry={openEntry} canSwitch={canSwitch} todayVisits={todayVisits} travelSiteId={travelSiteId} />
+        <p className="text-sm text-black/60">
+          {practice ? `Practising as ${viewerName} (${viewerRole})` : `Signed in as ${profile.full_name}`}
+        </p>
+        {practice && (
+          <div className="w-full max-w-sm rounded-lg border-2 border-amber-500 bg-amber-50 p-3 text-center text-sm text-amber-900">
+            <p className="font-bold">Practice mode - nothing is saved</p>
+            <form method="get" action="/timesheets/clock" className="my-2 flex items-center gap-2">
+              <input type="hidden" name="practice" value="1" />
+              <label htmlFor="practice-as" className="shrink-0 font-semibold">
+                Practise as
+              </label>
+              <select
+                id="practice-as"
+                name="as"
+                defaultValue={practiceAs?.id ?? ''}
+                className="min-w-0 flex-1 rounded-md border border-amber-400 bg-white px-2 py-2 text-black"
+              >
+                <option value="">Me ({profile.full_name})</option>
+                {(staffRows ?? [])
+                  .filter((p) => p.id !== profile.id)
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.full_name} - {p.role}
+                    </option>
+                  ))}
+              </select>
+              <button type="submit" className="rounded-md bg-amber-600 px-3 py-2 font-semibold text-white">
+                Go
+              </button>
+            </form>
+            <p>
+              {canSwitch
+                ? 'Supervisors can switch site, and leaving a job site asks for the site visit report.'
+                : 'Painters clock in at one site and clock out at the end of the day.'}
+            </p>
+            <Link href="/timesheets/clock" className="mt-1 inline-block font-semibold underline">
+              Leave practice mode
+            </Link>
+          </div>
+        )}
+        <ClockWidget
+          key={practice ? `practice-${viewerId}` : 'live'}
+          sites={sites}
+          openEntry={practice ? null : openEntry}
+          canSwitch={canSwitch}
+          practice={practice}
+          todayVisits={practice ? [] : todayVisits}
+          travelSiteId={travelSiteId}
+        />
+        {profile.role === 'admin' && !practice && (
+          <Link href="/timesheets/clock?practice=1" className="text-sm font-semibold text-amber-700 underline">
+            Try practice mode (nothing saved)
+          </Link>
+        )}
         {/* Quick links for the phone - the menu above has the rest. */}
         <div className="flex flex-wrap items-center justify-center gap-2">
           <Link href="/timesheets/timesheet" className={pillClass}>
@@ -252,7 +326,7 @@ export default async function ClockPage() {
             </Link>
           )}
         </div>
-        <MyJobs myName={profile.full_name} />
+        <MyJobs myName={viewerName} />
       </main>
     </>
   )

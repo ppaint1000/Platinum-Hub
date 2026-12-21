@@ -13,6 +13,8 @@ type Site = {
   hasSafetyPlan: boolean
   safetyAcknowledged: boolean
   extraDocuments: ExtraDocument[]
+  // A job's site: leaving it asks supervisors for a site visit report.
+  needsVisitReport?: boolean
 }
 type OpenEntry = {
   id: string
@@ -92,19 +94,38 @@ function useNow(active: boolean) {
 
 export function ClockWidget({
   sites,
-  openEntry,
+  openEntry: realEntry,
   canSwitch = false,
+  practice = false,
   todayVisits = [],
   travelSiteId = null,
 }: {
   sites: Site[]
   openEntry: OpenEntry | null
+  // Admins only: walk through clocking in, switching and the site visit
+  // report with nothing saved - everything happens on this screen.
+  practice?: boolean
   // Supervisors: switch to another site without clocking off.
   canSwitch?: boolean
   todayVisits?: Visit[]
   // The Travel site: one tap from the clock screen.
   travelSiteId?: string | null
 }) {
+  const [practiceEntry, setPracticeEntry] = useState<OpenEntry | null>(null)
+  const openEntry = practice ? practiceEntry : realEntry
+  function practiceEntryFor(site: Site, at = new Date().toISOString()): OpenEntry {
+    return {
+      id: 'practice',
+      clock_in_at: at,
+      site_id: site.id,
+      site_name: site.label,
+      workOrderUrl: site.workOrderUrl,
+      hasExtentOfWork: site.hasExtentOfWork,
+      hasSafetyPlan: site.hasSafetyPlan,
+      extraDocuments: site.extraDocuments,
+      needsVisitReport: Boolean(site.needsVisitReport),
+    }
+  }
   const [siteId, setSiteId] = useState('')
   const selectedSite = sites.find((s) => s.id === siteId) ?? null
   const [notes, setNotes] = useState('')
@@ -179,6 +200,19 @@ export function ClockWidget({
     if (!openEntry || !toSiteId) return
     if (visitMissing()) return
     setError('')
+    if (practice) {
+      const to = sites.find((s) => s.id === toSiteId)
+      if (!to) return
+      if (to.hasSafetyPlan && !to.safetyAcknowledged && !(toSiteId === nextSiteId && nextSafetyChecked)) {
+        return setError('Please confirm you have read the Site Safety Plan for the next site.')
+      }
+      setPracticeEntry(practiceEntryFor(to))
+      cancelSwitch()
+      setNotes('')
+      resetVisit()
+      setSwitchedTo(to.label)
+      return
+    }
     startTransition(async () => {
       const coords = await getPosition()
       const result = await switchSite({
@@ -207,6 +241,12 @@ export function ClockWidget({
 
   function handleClockIn() {
     setError('')
+    if (practice) {
+      if (!selectedSite) return setError('Pick a site.')
+      if (needsSafetyAck && !safetyChecked) return setError('Please confirm you have read the Site Safety Plan before clocking in.')
+      setPracticeEntry(practiceEntryFor(selectedSite))
+      return
+    }
     startTransition(async () => {
       const { lat, lng } = await getPosition()
       const result = await clockIn({
@@ -237,6 +277,12 @@ export function ClockWidget({
     if (visitMissing()) return
 
     setError('')
+    if (practice) {
+      setDone({ site: openEntry.site_name, at: new Date().toISOString(), breakMinutes, stillRunning: 0 })
+      setPracticeEntry(null)
+      resetVisit()
+      return
+    }
     startTransition(async () => {
       const coords = await getPosition()
       const result = await clockOut({
@@ -277,6 +323,7 @@ export function ClockWidget({
         </div>
         <div className="rounded-lg border-2 border-green-600 bg-green-50 p-5">
           <p id="clocked-off-title" className="text-xl font-bold text-green-800">You have clocked off</p>
+          {practice && <p className="mt-1 text-sm font-semibold text-amber-700">Practice mode - nothing was saved.</p>}
           <p className="mt-1 text-sm text-green-900">
             Logged off <span className="font-semibold">{done.site}</span> at {at.time}, {at.date}.
           </p>

@@ -81,3 +81,15 @@ export async function recordVisitAction(formData: FormData) {
   revalidatePath("/kpi");
   back(undefined, anchor);
 }
+
+// Practice mode (admins only): the forms work but nothing is saved.
+export async function practiceSaveAction(formData: FormData) {
+  const supabase = await requirePage("production");
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  const { data: profile } = await supabase.from("profiles").select("role").eq("id", user?.id ?? "").maybeSingle<{ role: string }>();
+  if (profile?.role !== "admin") redirect("/kpi");
+  const jobId = String(formData.get("job_id") ?? "");
+  redirect(`/kpi?practice=1&saved=practice${jobId ? `#job-${jobId}` : "#weekly"}`);
+}

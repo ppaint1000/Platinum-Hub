@@ -1,7 +1,8 @@
 import { Card, Empty, Headline, Pill, SectionHeading, fmtDate } from "@/components/dashboard/parts";
 import type { KpiData, KpiJob, SiteVisit, WeeklyCheck } from "@/lib/kpi/data";
 import { WEEKLY_GROUPS, WEEKLY_KEYS } from "@/lib/kpi/items";
-import { recordVisitAction, saveWeeklyCheckAction } from "@/app/kpi/actions";
+import Link from "next/link";
+import { practiceSaveAction, recordVisitAction, saveWeeklyCheckAction } from "@/app/kpi/actions";
 
 const input =
   "min-h-11 w-full rounded-lg border border-[#D9D6CC] bg-white px-3 py-2 text-sm text-[#16202E] focus:border-[#1F4E8C] focus:outline-none";
@@ -41,7 +42,7 @@ function VisitSummary({ v }: { v: SiteVisit }) {
   );
 }
 
-function JobCard({ job }: { job: KpiJob }) {
+function JobCard({ job, practice }: { job: KpiJob; practice: boolean }) {
   const v = job.today;
   return (
     <Card className="flex flex-col gap-4 p-4 md:p-5">
@@ -69,7 +70,7 @@ function JobCard({ job }: { job: KpiJob }) {
         <summary className="cursor-pointer text-sm font-semibold text-[#1F4E8C]">
           {v ? "Edit today's site visit" : "Record today's site visit"}
         </summary>
-        <form action={recordVisitAction} className="mt-3 flex flex-col gap-3">
+        <form action={practice ? practiceSaveAction : recordVisitAction} className="mt-3 flex flex-col gap-3">
           <input type="hidden" name="job_id" value={job.id} />
           <textarea
             name="notes"
@@ -120,7 +121,7 @@ function JobCard({ job }: { job: KpiJob }) {
   );
 }
 
-function WeeklyForm({ week, title, open }: { week: WeeklyCheck; title: string; open: boolean }) {
+function WeeklyForm({ week, title, open, practice }: { week: WeeklyCheck; title: string; open: boolean; practice: boolean }) {
   return (
     <details open={open} className="rounded-xl border border-[#E3E1DA] bg-white">
       <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2 p-4 md:p-5">
@@ -131,7 +132,7 @@ function WeeklyForm({ week, title, open }: { week: WeeklyCheck; title: string; o
           {ticked(week)}/{WEEKLY_KEYS.length} done
         </Pill>
       </summary>
-      <form action={saveWeeklyCheckAction} className="flex flex-col gap-5 px-4 pb-5 md:px-5">
+      <form action={practice ? practiceSaveAction : saveWeeklyCheckAction} className="flex flex-col gap-5 px-4 pb-5 md:px-5">
         <input type="hidden" name="week_start" value={week.week_start} />
         {WEEKLY_GROUPS.map((g) => (
           <fieldset key={g.title} className="flex flex-col">
@@ -161,7 +162,21 @@ function WeeklyForm({ week, title, open }: { week: WeeklyCheck; title: string; o
   );
 }
 
-export function KpiDashboard({ data, error, saved }: { data: KpiData; error?: string; saved?: boolean }) {
+export function KpiDashboard({
+  data,
+  error,
+  saved,
+  practice = false,
+  practiceSaved = false,
+  isAdmin = false,
+}: {
+  data: KpiData;
+  error?: string;
+  saved?: boolean;
+  practice?: boolean;
+  practiceSaved?: boolean;
+  isAdmin?: boolean;
+}) {
   const notVisited = data.jobs.length - data.visitedToday;
   return (
     <>
@@ -171,6 +186,28 @@ export function KpiDashboard({ data, error, saved }: { data: KpiData; error?: st
         </p>
       )}
       {saved && <p className="rounded-lg bg-[#ECEAE3] px-4 py-3 text-sm font-semibold">Saved.</p>}
+      {practice ? (
+        <div className="rounded-lg border-2 border-amber-500 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <p className="font-bold">Practice mode - nothing is saved</p>
+          <p>
+            Fill in and save the forms to see how they work.{" "}
+            <Link href="/timesheets/clock?practice=1" className="font-semibold underline">
+              Practise the clock screen
+            </Link>{" "}
+            ·{" "}
+            <Link href="/kpi" className="font-semibold underline">
+              Leave practice mode
+            </Link>
+          </p>
+          {practiceSaved && <p className="mt-1 font-semibold">Practice save - nothing was recorded.</p>}
+        </div>
+      ) : (
+        isAdmin && (
+          <Link href="/kpi?practice=1" className="self-start text-sm font-semibold text-amber-700 underline">
+            Try practice mode (nothing saved)
+          </Link>
+        )
+      )}
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4">
         <Headline label="Visited today" value={`${data.visitedToday}/${data.jobs.length}`}>
@@ -195,14 +232,14 @@ export function KpiDashboard({ data, error, saved }: { data: KpiData; error?: st
             <Empty>No jobs are In progress on the Production board.</Empty>
           </Card>
         ) : (
-          data.jobs.map((j) => <JobCard key={j.id} job={j} />)
+          data.jobs.map((j) => <JobCard key={j.id} job={j} practice={practice} />)
         )}
       </section>
 
       <section id="weekly" className="flex scroll-mt-24 flex-col gap-3">
         <SectionHeading title="Weekly KPI checklist" />
-        <WeeklyForm week={data.thisWeek} title="This week" open />
-        <WeeklyForm week={data.lastWeek} title="Last week" open={false} />
+        <WeeklyForm week={data.thisWeek} title="This week" open practice={practice} />
+        <WeeklyForm week={data.lastWeek} title="Last week" open={false} practice={practice} />
       </section>
     </>
   );
