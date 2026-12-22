@@ -19,6 +19,8 @@ export function landingPath(role: string, access: LandingAccess): string {
         return "/hub";
       case "production":
         return "/production";
+      case "kpi":
+        return "/kpi";
       case "sales":
         // The whole team's figures for admins and sales authority, your own
         // otherwise.

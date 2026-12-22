@@ -8,6 +8,7 @@ export type DefaultApp =
   | "dashboard"
   | "timesheets"
   | "production"
+  | "kpi"
   | "sales"
   | "jobs"
   | "costing"
@@ -21,6 +22,7 @@ export const DEFAULT_APP_OPTIONS: { value: DefaultApp; label: string }[] = [
   { value: "hub", label: "Hub home" },
   { value: "timesheets", label: "Timesheets (clock in)" },
   { value: "production", label: "Production board" },
+  { value: "kpi", label: "PM KPIs (site visits)" },
   { value: "sales", label: "Sales" },
   { value: "jobs", label: "Jobs" },
   { value: "costing", label: "Costing" },
@@ -49,6 +51,9 @@ export function defaultAppAllowed(app: DefaultApp, role: string, flags: AppFlags
       return admin;
     case "hub":
       return role !== "painter";
+    case "kpi":
+      // PM KPIs go with the Production board tick.
+      return admin || !!flags?.production;
     case "production":
     case "timesheets":
     case "sales":

@@ -13,8 +13,6 @@ type Site = {
   hasSafetyPlan: boolean
   safetyAcknowledged: boolean
   extraDocuments: ExtraDocument[]
-  // A job's site: leaving it asks supervisors for a site visit report.
-  needsVisitReport?: boolean
 }
 type OpenEntry = {
   id: string
@@ -25,7 +23,6 @@ type OpenEntry = {
   hasExtentOfWork: boolean
   hasSafetyPlan: boolean
   extraDocuments: ExtraDocument[]
-  needsVisitReport?: boolean
 }
 type Coords = { lat: number | null; lng: number | null }
 type Visit = { id: string; site: string; from: string; to: string | null }
@@ -102,7 +99,7 @@ export function ClockWidget({
 }: {
   sites: Site[]
   openEntry: OpenEntry | null
-  // Admins only: walk through clocking in, switching and the site visit
+  // Admins only: walk through clocking in, switching and clocking off
   // report with nothing saved - everything happens on this screen.
   practice?: boolean
   // Supervisors: switch to another site without clocking off.
@@ -123,36 +120,11 @@ export function ClockWidget({
       hasExtentOfWork: site.hasExtentOfWork,
       hasSafetyPlan: site.hasSafetyPlan,
       extraDocuments: site.extraDocuments,
-      needsVisitReport: Boolean(site.needsVisitReport),
     }
   }
   const [siteId, setSiteId] = useState('')
   const selectedSite = sites.find((s) => s.id === siteId) ?? null
   const [notes, setNotes] = useState('')
-  // Site visit report (supervisors leaving a job's site).
-  const [visitNotes, setVisitNotes] = useState('')
-  const [visitPercent, setVisitPercent] = useState('')
-  const [visitIssues, setVisitIssues] = useState('')
-  const [visitChecks, setVisitChecks] = useState({ rubbishRemoved: false, gearAccounted: false, gearReturned: false, ordersEntered: false })
-  const visit = {
-    notes: visitNotes,
-    percentComplete: visitPercent === '' ? null : Math.round(Number(visitPercent)),
-    issues: visitIssues,
-    ...visitChecks,
-  }
-  function resetVisit() {
-    setVisitNotes('')
-    setVisitPercent('')
-    setVisitIssues('')
-    setVisitChecks({ rubbishRemoved: false, gearAccounted: false, gearReturned: false, ordersEntered: false })
-  }
-  function visitMissing() {
-    if (openEntry?.needsVisitReport && !visitNotes.trim()) {
-      setError('Add your progress notes for this site visit before you leave the site.')
-      return true
-    }
-    return false
-  }
   const [error, setError] = useState('')
   const [pending, startTransition] = useTransition()
   const [safetyChecked, setSafetyChecked] = useState(false)
@@ -198,7 +170,6 @@ export function ClockWidget({
 
   function handleSwitch(toSiteId: string = nextSiteId) {
     if (!openEntry || !toSiteId) return
-    if (visitMissing()) return
     setError('')
     if (practice) {
       const to = sites.find((s) => s.id === toSiteId)
@@ -209,7 +180,6 @@ export function ClockWidget({
       setPracticeEntry(practiceEntryFor(to))
       cancelSwitch()
       setNotes('')
-      resetVisit()
       setSwitchedTo(to.label)
       return
     }
@@ -219,7 +189,6 @@ export function ClockWidget({
         entryId: openEntry.id,
         siteId: toSiteId,
         notes,
-        visit: openEntry.needsVisitReport ? visit : undefined,
         safetyAcknowledged: toSiteId === nextSiteId && nextSafetyChecked,
         lat: coords.lat,
         lng: coords.lng,
@@ -229,7 +198,6 @@ export function ClockWidget({
       if (result?.error) return setError(result.error)
       cancelSwitch()
       setNotes('')
-      resetVisit()
       setSwitchedTo(result?.siteName ?? 'the next site')
     })
   }
@@ -274,13 +242,11 @@ export function ClockWidget({
     if (hadLunch === null) return setError('Did you have a lunch break? Choose Yes or No.')
     if (!lunchAnswered) return setError('Choose how long your lunch break was.')
     if (breakMinutes * 60000 >= durationMs) return setError('Your lunch break is longer than your shift - check the time.')
-    if (visitMissing()) return
 
     setError('')
     if (practice) {
       setDone({ site: openEntry.site_name, at: new Date().toISOString(), breakMinutes, stillRunning: 0 })
       setPracticeEntry(null)
-      resetVisit()
       return
     }
     startTransition(async () => {
@@ -288,7 +254,6 @@ export function ClockWidget({
       const result = await clockOut({
         entryId: openEntry.id,
         notes,
-        visit: openEntry.needsVisitReport ? visit : undefined,
         breakMinutes,
         clockOutAt: new Date().toISOString(),
         lat: coords.lat,
@@ -444,59 +409,6 @@ export function ClockWidget({
             </p>
           )}
         </div>
-
-        {openEntry.needsVisitReport && (
-          <div className="space-y-3 rounded-lg border-2 border-[#1F4E8C] bg-[#E3ECF8] p-4">
-            <p className="text-sm font-semibold text-[#163A69]">Site visit report - needed before you leave {siteName}</p>
-            <textarea
-              value={visitNotes}
-              onChange={(e) => setVisitNotes(e.target.value)}
-              placeholder="Progress notes: areas done, what's next, anything the crew needs"
-              rows={3}
-              className="w-full rounded-md border border-black/20 bg-white px-3 py-2 text-sm"
-            />
-            <div className="flex items-center gap-2">
-              <label htmlFor="visit-percent" className="text-sm font-medium">% complete</label>
-              <input
-                id="visit-percent"
-                type="number"
-                inputMode="numeric"
-                min={0}
-                max={100}
-                value={visitPercent}
-                onChange={(e) => setVisitPercent(e.target.value)}
-                className="w-20 rounded-md border border-black/20 bg-white px-2 py-2 text-sm"
-              />
-            </div>
-            <div className="space-y-2">
-              {(
-                [
-                  ['rubbishRemoved', 'Rubbish removed from site'],
-                  ['gearAccounted', 'All gear on site accounted for'],
-                  ['gearReturned', 'Gear not needed returned to the warehouse'],
-                  ['ordersEntered', 'Orders for this job entered in the Hub'],
-                ] as const
-              ).map(([key, label]) => (
-                <label key={key} className="flex min-h-11 items-center gap-3 rounded-md bg-white px-3 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={visitChecks[key]}
-                    onChange={(e) => setVisitChecks((c) => ({ ...c, [key]: e.target.checked }))}
-                    className="h-5 w-5"
-                  />
-                  {label}
-                </label>
-              ))}
-            </div>
-            <textarea
-              value={visitIssues}
-              onChange={(e) => setVisitIssues(e.target.value)}
-              placeholder="Issues or delays (optional)"
-              rows={2}
-              className="w-full rounded-md border border-black/20 bg-white px-3 py-2 text-sm"
-            />
-          </div>
-        )}
 
         <textarea
           value={notes}

@@ -225,8 +225,6 @@ export default async function ClockPage({ searchParams }: { searchParams: Promis
     hasSafetyPlan: Boolean(s.safety_plan_filename),
     safetyAcknowledged: acknowledgedSiteIds.has(s.id),
     extraDocuments: extraDocsBySite.get(s.id) ?? [],
-    // Job sites (not the office or Travel) ask supervisors for a visit report.
-    needsVisitReport: canSwitch && !pinnedIds.has(s.id),
   }))
 
   const openEntrySite = openEntryRow?.sites
@@ -245,8 +243,6 @@ export default async function ClockPage({ searchParams }: { searchParams: Promis
         hasExtentOfWork: Boolean(openEntrySite?.extent_of_work_filename),
         hasSafetyPlan: Boolean(openEntrySite?.safety_plan_filename),
         extraDocuments: openEntrySite ? (extraDocsBySite.get(openEntrySite.id) ?? []) : [],
-        // Supervisors leaving a job's site give a site visit report (PM KPIs).
-        needsVisitReport: canSwitch && Boolean(openEntrySite?.job_id) && !openEntrySite?.is_office && !openEntrySite?.is_travel,
       }
     : null
 
@@ -287,7 +283,7 @@ export default async function ClockPage({ searchParams }: { searchParams: Promis
             </form>
             <p>
               {canSwitch
-                ? 'Supervisors can switch site, and leaving a job site asks for the site visit report.'
+                ? 'Supervisors can switch site and use Travel between jobs.'
                 : 'Painters clock in at one site and clock out at the end of the day.'}
             </p>
             <Link href="/timesheets/clock" className="mt-1 inline-block font-semibold underline">

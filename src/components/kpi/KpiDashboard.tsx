@@ -66,7 +66,7 @@ function JobCard({ job, practice }: { job: KpiJob; practice: boolean }) {
 
       {v && <VisitSummary v={v} />}
 
-      <details className="rounded-lg border border-[#E3E1DA] p-3">
+      <details open={!v} className="rounded-lg border border-[#E3E1DA] p-3">
         <summary className="cursor-pointer text-sm font-semibold text-[#1F4E8C]">
           {v ? "Edit today's site visit" : "Record today's site visit"}
         </summary>
@@ -224,8 +224,8 @@ export function KpiDashboard({
       <section className="flex flex-col gap-3">
         <SectionHeading title="Daily site visits" count={data.isWorkingDay ? notVisited : undefined} />
         <p className="text-sm text-[#5B6472]">
-          Every job In progress needs a visit with progress notes each working day. The report is asked for when the PM switches
-          site or clocks off a job&apos;s site, or can be recorded here.
+          Every job In progress needs a visit with progress notes each working day. Record each visit here while you&apos;re on
+          site - no clocking in or out needed.
         </p>
         {data.jobs.length === 0 ? (
           <Card>
