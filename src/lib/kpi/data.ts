@@ -1,7 +1,7 @@
 // Project Manager KPIs page: today's site visits for every job In progress,
 // the last 10 working days' visit record, and this week's KPI checklist.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { loadProductionJobs } from "@/lib/jobs/production";
+import { ensureClockSitesForInProgressJobs, inProgressJobSitesQuery } from "@/lib/timesheets/ensureClockSites";
 import { publicHolidayOn } from "@/lib/absences/holidays";
 import { addDays, mondayOf, nzDayOf, nzTodayDateString } from "@/lib/timesheets/formatNZ";
 
@@ -24,6 +24,8 @@ export type KpiJob = {
   job_number: string | null;
   name: string;
   client_name: string | null;
+  // The timesheet site(s) for this job - what painters clock in to.
+  site_names: string[];
   today: SiteVisit | null;
   // Past working days (not today) the job was running, and how many had a visit.
   daysDue: number;
@@ -44,6 +46,8 @@ export type KpiData = {
   daysVisited: number;
   thisWeek: WeeklyCheck;
   lastWeek: WeeklyCheck;
+  // Today and the last 10 working days, newest first: which running jobs were visited.
+  byDay: { day: string; visited: string[]; missed: string[] }[];
 };
 
 const LOOKBACK = 10;
@@ -81,8 +85,26 @@ export async function loadKpi(supabase: SupabaseClient): Promise<KpiData> {
   const past = pastWorkingDays(todayKey, LOOKBACK);
   const from = past[past.length - 1];
 
-  const running = (await loadProductionJobs(supabase)).filter((j) => j.status === "in_progress");
-  const ids = running.map((j) => j.id);
+  // Exactly the jobs on the timesheets: active sites whose job is In progress
+  // (the same list painters clock in to).
+  await ensureClockSitesForInProgressJobs();
+  type SiteJob = { id: string; name: string; job_number: string | null; status: string; in_progress_at: string | null; won_at: string | null };
+  type SiteRow = { name: string; customers: { name: string } | { name: string }[] | null; jobs: SiteJob | SiteJob[] | null };
+  const { data: siteRows, error: siteError } = await inProgressJobSitesQuery<SiteRow>(
+    "name, customers:clients(name), jobs!inner(id, name, job_number, status, in_progress_at, won_at)"
+  );
+  if (siteError) throw new Error(siteError.message);
+  const byJob = new Map<string, { job: SiteJob; client: string | null; sites: string[] }>();
+  for (const r of siteRows ?? []) {
+    const job = Array.isArray(r.jobs) ? r.jobs[0] : r.jobs;
+    if (!job) continue;
+    const client = (Array.isArray(r.customers) ? r.customers[0]?.name : r.customers?.name) ?? null;
+    const entry = byJob.get(job.id) ?? { job, client, sites: [] };
+    entry.sites.push(r.name);
+    byJob.set(job.id, entry);
+  }
+  const running = [...byJob.values()];
+  const ids = running.map((r) => r.job.id);
 
   const [{ data: visitRows, error: visitError }, { data: weekRows }] = await Promise.all([
     ids.length
@@ -103,16 +125,18 @@ export async function loadKpi(supabase: SupabaseClient): Promise<KpiData> {
 
   const visits = (visitRows ?? []).map(toVisit);
   const jobs: KpiJob[] = running
-    .map((j) => {
+    .map(({ job: j, client, sites }) => {
       const mine = visits.filter((v) => v.job_id === j.id);
-      const started = j.scheduled_at ? nzDayOf(j.scheduled_at) : j.won_at ? nzDayOf(j.won_at) : from;
+      // Visits are due from the day the job went In progress.
+      const started = j.in_progress_at ? nzDayOf(j.in_progress_at) : j.won_at ? nzDayOf(j.won_at) : from;
       const due = past.filter((d) => d >= started);
       const visitedDays = new Set(mine.map((v) => v.visit_date));
       return {
         id: j.id,
         job_number: j.job_number,
         name: j.name,
-        client_name: j.client_name,
+        client_name: client,
+        site_names: sites,
         today: mine.find((v) => v.visit_date === todayKey) ?? null,
         daysDue: due.length,
         daysVisited: due.filter((d) => visitedDays.has(d)).length,
@@ -122,6 +146,19 @@ export async function loadKpi(supabase: SupabaseClient): Promise<KpiData> {
     })
     // Not visited yet today first, then by name.
     .sort((a, b) => Number(!!a.today) - Number(!!b.today) || a.name.localeCompare(b.name));
+
+  const jobLabel = (j: KpiJob) => (j.job_number ? `${j.job_number} ${j.name}` : j.name);
+  const startedBy = new Map(running.map(({ job }) => [job.id, job.in_progress_at ? nzDayOf(job.in_progress_at) : job.won_at ? nzDayOf(job.won_at) : from]));
+  const days = [...(isWorkingDay(todayKey) ? [todayKey] : []), ...past];
+  const byDay = days.map((day) => {
+    const due = jobs.filter((j) => (startedBy.get(j.id) ?? from) <= day);
+    const seen = new Set(visits.filter((v) => v.visit_date === day).map((v) => v.job_id));
+    return {
+      day,
+      visited: due.filter((j) => seen.has(j.id)).map(jobLabel),
+      missed: due.filter((j) => !seen.has(j.id)).map(jobLabel),
+    };
+  });
 
   type WeekRow = Parameters<typeof toWeekly>[1] & { week_start: string };
   const weeks = (weekRows ?? []) as WeekRow[];
@@ -136,5 +173,6 @@ export async function loadKpi(supabase: SupabaseClient): Promise<KpiData> {
     daysVisited: jobs.reduce((n, j) => n + j.daysVisited, 0),
     thisWeek: toWeekly(weekStart, weeks.find((w) => w.week_start === weekStart)),
     lastWeek: toWeekly(lastWeekStart, weeks.find((w) => w.week_start === lastWeekStart)),
+    byDay,
   };
 }

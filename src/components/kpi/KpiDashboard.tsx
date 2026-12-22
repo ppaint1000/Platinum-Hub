@@ -53,6 +53,9 @@ function JobCard({ job, practice }: { job: KpiJob; practice: boolean }) {
             {job.name}
           </p>
           {job.client_name && <p className="text-sm text-[#5B6472]">{job.client_name}</p>}
+          {job.site_names.some((n) => n !== job.name) && (
+            <p className="text-xs text-[#5B6472]">Timesheet site: {job.site_names.join(", ")}</p>
+          )}
         </div>
         {v ? <Pill level="ok">Visited today</Pill> : <Pill level="alert">Not visited today</Pill>}
       </div>
@@ -229,11 +232,43 @@ export function KpiDashboard({
         </p>
         {data.jobs.length === 0 ? (
           <Card>
-            <Empty>No jobs are In progress on the Production board.</Empty>
+            <Empty>No jobs are In progress on the timesheets.</Empty>
           </Card>
         ) : (
           data.jobs.map((j) => <JobCard key={j.id} job={j} practice={practice} />)
         )}
+      </section>
+
+      <section className="flex flex-col gap-3">
+        <SectionHeading title="Visits by day" />
+        <Card className="overflow-x-auto p-0">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-[#F5F4F0] text-xs uppercase tracking-wide text-[#5B6472]">
+              <tr>
+                <th className="px-4 py-2">Day</th>
+                <th className="px-4 py-2">Visited</th>
+                <th className="px-4 py-2">Missed</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.byDay.map((d) => (
+                <tr key={d.day} className="border-t border-[#ECEAE3] align-top">
+                  <td className="whitespace-nowrap px-4 py-2 font-semibold">
+                    {d.day === data.todayKey ? "Today" : fmtDate(d.day)}
+                    <span className="block text-xs font-normal text-[#5B6472]">
+                      {d.visited.length}/{d.visited.length + d.missed.length}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2">{d.visited.join(", ") || "–"}</td>
+                  <td className={`px-4 py-2 ${d.missed.length ? "font-semibold text-[#B91C1C]" : ""}`}>
+                    {d.missed.join(", ") || "None"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+        <p className="text-xs text-[#5B6472]">Jobs are those In progress on the timesheets today, counted from the day each went In progress.</p>
       </section>
 
       <section id="weekly" className="flex scroll-mt-24 flex-col gap-3">

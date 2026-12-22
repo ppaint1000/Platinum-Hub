@@ -56,3 +56,16 @@ export async function ensureClockSitesForInProgressJobs() {
   if (toCreate.length) await admin.from('sites').insert(toCreate)
   if (toRestore.length) await admin.from('sites').update({ is_active: true }).in('id', toRestore)
 }
+
+// The job sites painters can clock in to: active sites whose job is In
+// progress. The clock screen and the PM KPIs site visits both use this, so
+// the jobs listed for daily visits are exactly the ones on the timesheets.
+export function inProgressJobSitesQuery<T>(columns: string) {
+  return createAdminClient()
+    .from('sites')
+    .select(columns.includes('jobs!inner') ? columns : `${columns}, jobs!inner(status)`)
+    .eq('is_active', true)
+    .eq('jobs.status', 'in_progress')
+    .order('name')
+    .returns<T[]>()
+}

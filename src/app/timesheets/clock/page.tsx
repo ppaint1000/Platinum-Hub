@@ -6,7 +6,7 @@ import { HubTopBar } from '@/components/dashboard/HubTopBar'
 import { Watermark } from '@/components/timesheets/Watermark'
 import { MyJobs } from '@/components/schedule/MyJobs'
 import { ClockWidget } from './clock-widget'
-import { ensureClockSitesForInProgressJobs } from '@/lib/timesheets/ensureClockSites'
+import { ensureClockSitesForInProgressJobs, inProgressJobSitesQuery } from '@/lib/timesheets/ensureClockSites'
 
 type CustomerRelation = { name: string } | { name: string }[] | null
 
@@ -130,15 +130,9 @@ export default async function ClockPage({ searchParams }: { searchParams: Promis
 
   const [{ data: siteRows }, { data: openEntryRow }, { data: acknowledgements }, { data: extraDocRows }, { data: todayRows }] =
     await Promise.all([
-      admin
-        .from('sites')
-        .select(
-          'id, name, extent_of_work_filename, safety_plan_filename, customers:clients(name), jobs!inner(status, work_order_url, in_progress_at)'
-        )
-        .eq('is_active', true)
-        .eq('jobs.status', 'in_progress')
-        .order('name')
-        .returns<SiteRow[]>(),
+      inProgressJobSitesQuery<SiteRow>(
+        'id, name, extent_of_work_filename, safety_plan_filename, customers:clients(name), jobs!inner(status, work_order_url, in_progress_at)'
+      ),
       supabase
         .from('timesheet_entries')
         .select(
