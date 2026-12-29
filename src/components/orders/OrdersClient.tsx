@@ -15,6 +15,7 @@ type OrderRow = {
   project: string;
   project_number: string | null;
   order_date: string;
+  from_stock: boolean;
   total: number;
 };
 
@@ -133,7 +134,7 @@ export function OrdersClient({ initialOrders }: { initialOrders: OrderRow[] }) {
       {confirmTarget && (
         <ConfirmDialog
           title="Delete order"
-          message={`Delete order for "${confirmTarget.project}" (${confirmTarget.supplier})? This can't be undone.`}
+          message={`Delete order for "${confirmTarget.project}" (${confirmTarget.supplier})? ${confirmTarget.from_stock ? "Its cost comes off the job too. " : ""}This can't be undone.`}
           confirming={deleting}
           confirmingLabel="Deleting…"
           error={deleteError}

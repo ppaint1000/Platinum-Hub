@@ -101,6 +101,10 @@ export async function approveReseneInvoiceLineAction(lineId: string, jobId: stri
   return {};
 }
 
+// "From stock" lines belong to their order, which would put back anything
+// changed here (supabase/orders_from_stock.sql).
+const STOCK_LINE = "This cost came from a stock order - change it on the order instead.";
+
 export async function addManualActualCostAction(
   jobId: string,
   input: { categoryId: string; description: string; amount: number; incurredAt: string }
@@ -130,7 +134,7 @@ export async function addManualActualCostAction(
 // Actual is the sum of the category's cost lines (plus, for Labour, the
 // live timesheet figure), so this works out the difference from what the
 // category currently totals and books it against the cost lines: a lone
-// line that isn't tied to an invoice is edited in place, otherwise a
+// line that isn't tied to an invoice or stock order is edited in place, otherwise a
 // "Manual adjustment" line for the difference is added, so every other
 // line and the invoice history stay as they were.
 export async function setCategoryActualAction(
@@ -155,15 +159,15 @@ export async function setCategoryActualAction(
 
   const { data: lines, error: linesError } = await supabase
     .from("job_actual_costs")
-    .select("id, amount, resene_invoice_line_id")
+    .select("id, amount, source, resene_invoice_line_id")
     .eq("job_id", jobId)
     .eq("category_id", input.categoryId)
-    .returns<{ id: string; amount: number; resene_invoice_line_id: string | null }[]>();
+    .returns<{ id: string; amount: number; source: string | null; resene_invoice_line_id: string | null }[]>();
   if (linesError) return { error: linesError.message };
 
   const only = lines?.length === 1 ? lines[0] : null;
   const { error } =
-    only && !only.resene_invoice_line_id
+    only && !only.resene_invoice_line_id && only.source !== "stock"
       ? await supabase
           .from("job_actual_costs")
           .update({ amount: Math.round((Number(only.amount) + delta) * 100) / 100 })
@@ -197,6 +201,9 @@ export async function updateActualCostAction(
   if (!input.categoryId) return { error: "Choose a category." };
   if (!input.description.trim()) return { error: "Description is required." };
 
+  const { data: existing } = await supabase.from("job_actual_costs").select("source").eq("id", costId).maybeSingle();
+  if (existing?.source === "stock") return { error: STOCK_LINE };
+
   const { error } = await supabase
     .from("job_actual_costs")
     .update({
@@ -225,12 +232,13 @@ export async function moveActualCostToJobAction(costId: string, fromJobId: strin
 
   const { data: existing, error: fetchError } = await supabase
     .from("job_actual_costs")
-    .select("resene_invoice_line_id")
+    .select("source, resene_invoice_line_id")
     .eq("id", costId)
     .eq("job_id", fromJobId)
-    .maybeSingle<{ resene_invoice_line_id: string | null }>();
+    .maybeSingle<{ source: string | null; resene_invoice_line_id: string | null }>();
   if (fetchError) return { error: fetchError.message };
   if (!existing) return { error: "Cost line not found on this job." };
+  if (existing.source === "stock") return { error: STOCK_LINE };
   if (existing.resene_invoice_line_id) {
     return {
       error:
@@ -260,9 +268,10 @@ export async function deleteActualCostAction(costId: string, jobId: string) {
 
   const { data: existing } = await supabase
     .from("job_actual_costs")
-    .select("resene_invoice_line_id")
+    .select("source, resene_invoice_line_id")
     .eq("id", costId)
     .maybeSingle();
+  if (existing?.source === "stock") return { error: STOCK_LINE };
 
   const { error } = await supabase.from("job_actual_costs").delete().eq("id", costId);
   if (error) return { error: error.message };

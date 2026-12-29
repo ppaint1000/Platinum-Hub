@@ -15,6 +15,7 @@ import { fmtDate } from "@/lib/orders/format";
 export default async function OrderNumbersPage({ searchParams }: { searchParams: Promise<{ job?: string }> }) {
   const access = await canLogOrders();
   if (!access.ok) redirect("/hub");
+  const canUseOrders = access.admin || access.orders;
   // ?job=<id> shows just that job's orders (all of them, not only the latest 40).
   const { job: filterJobId } = await searchParams;
   const db = createAdminClient();
@@ -55,6 +56,14 @@ export default async function OrderNumbersPage({ searchParams }: { searchParams:
         When you place an order from the order book, enter the order number from that page and the job it&apos;s for. When the supplier&apos;s bill comes into Xero
         with that order number, it goes straight onto the job&apos;s costs.
       </p>
+      {canUseOrders && (
+        <p className="mb-4 text-sm text-ink-soft">
+          Taking it from our own stock?{" "}
+          <Link href="/orders/new?stock=1" className="font-semibold text-accent hover:underline">
+            Add it from stock →
+          </Link>
+        </p>
+      )}
       <OrderNumberForm jobOptions={jobOptions} />
 
       <div className="mb-2 mt-10 flex flex-wrap items-center justify-between gap-2">

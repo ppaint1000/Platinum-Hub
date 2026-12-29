@@ -17,6 +17,7 @@ type OrderRow = {
   project: string;
   project_number: string | null;
   order_date: string;
+  from_stock?: boolean;
   order_items: ItemRow[];
 };
 
@@ -60,13 +61,17 @@ export async function POST(
   const { data: order } = await supabase
     .from("orders")
     .select(
-      "supplier, project, project_number, order_date, order_items(description, colour, size, quantity, unit_price, line_total)"
+      "*, order_items(description, colour, size, quantity, unit_price, line_total)"
     )
     .eq("id", id)
     .single<OrderRow>();
 
   if (!order) {
     return NextResponse.json({ sent: false, reason: "Order not found." }, { status: 404 });
+  }
+
+  if (order.from_stock) {
+    return NextResponse.json({ sent: false, reason: "This came from stock - there's no order to send." }, { status: 400 });
   }
 
   const items = order.order_items ?? [];

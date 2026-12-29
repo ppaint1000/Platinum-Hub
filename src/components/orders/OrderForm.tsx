@@ -11,6 +11,7 @@ import { fmtDate, fmtDateTime, fmtMoney } from "@/lib/orders/format";
 import { latestClockInsAction } from "@/lib/jobs/recentClockInsAction";
 import { byRecentClockIn } from "@/lib/jobs/jobOrder";
 import { nzTodayDateString } from "@/lib/timesheets/formatNZ";
+import { stockPricesAction, type StockPrice } from "@/app/orders/actions";
 
 type LineItem = {
   key: string;
@@ -30,6 +31,7 @@ type ExistingOrder = {
   job_id: string | null;
   order_date: string;
   updated_at: string | null;
+  from_stock: boolean;
   items: {
     id: string;
     is_paint: boolean;
@@ -43,10 +45,13 @@ type ExistingOrder = {
 
 type JobOption = { id: string; name: string; job_number: string | null };
 
-function emptyLine(): LineItem {
+// Shown as the supplier on orders taken from our own stock.
+const STOCK_SUPPLIER = "From stock";
+
+function emptyLine(isPaint = false): LineItem {
   return {
     key: crypto.randomUUID(),
-    isPaint: false,
+    isPaint,
     description: "",
     colour: "",
     size: "",
@@ -66,11 +71,15 @@ function leadingNumber(s: string) {
   return m ? parseFloat(m[1]) : Infinity;
 }
 
-export function OrderForm({ existing }: { existing?: ExistingOrder }) {
+export function OrderForm({ existing, startFromStock = false }: { existing?: ExistingOrder; startFromStock?: boolean }) {
   const router = useRouter();
   const role = useUserRole();
   const canDelete = role === "admin";
-  const [supplier, setSupplier] = useState(existing?.supplier ?? "");
+  // Taken from our own stock: no supplier or bill, so saving puts the cost
+  // straight on the job (supabase/orders_from_stock.sql).
+  const [fromStock, setFromStock] = useState(existing?.from_stock ?? startFromStock);
+  const [stockPrices, setStockPrices] = useState<StockPrice[]>([]);
+  const [supplier, setSupplier] = useState(existing?.from_stock ? "" : existing?.supplier ?? "");
   const [project, setProject] = useState(existing?.project ?? "");
   const [jobId, setJobId] = useState(existing?.job_id ?? "");
   const [jobOptions, setJobOptions] = useState<JobOption[]>([]);
@@ -87,7 +96,7 @@ export function OrderForm({ existing }: { existing?: ExistingOrder }) {
           quantity: String(i.quantity),
           unit_price: String(i.unit_price),
         }))
-      : [emptyLine()]
+      : [emptyLine(startFromStock)]
   );
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -116,7 +125,7 @@ export function OrderForm({ existing }: { existing?: ExistingOrder }) {
         const counts = new Map<string, number>();
         for (const o of data ?? []) {
           const name = o.supplier.trim();
-          if (!name) continue;
+          if (!name || name === STOCK_SUPPLIER) continue;
           counts.set(name, (counts.get(name) ?? 0) + 1);
         }
         const byUsage = Array.from(counts.keys()).sort(
@@ -213,12 +222,47 @@ export function OrderForm({ existing }: { existing?: ExistingOrder }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Resene prices, only needed for stock orders.
+  useEffect(() => {
+    if (!fromStock) return;
+    let current = true;
+    stockPricesAction()
+      .then((p) => current && setStockPrices(p))
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [fromStock]);
+
+  function toggleFromStock(on: boolean) {
+    setFromStock(on);
+    setError(null);
+    // Stock is nearly always paint - lines not filled in yet start ticked.
+    if (on) setItems((prev) => prev.map((it) => (it.description.trim() ? it : { ...it, isPaint: true })));
+  }
+
+  // Picking a product off the Resene price list fills in its size and price.
+  function setDescription(key: string, description: string) {
+    const match = fromStock ? stockPrices.find((p) => p.description === description) : undefined;
+    updateItem(
+      key,
+      match
+        ? {
+            description,
+            isPaint: match.sizeLitres != null,
+            size: match.sizeLitres != null ? `${match.sizeLitres} Ltr` : "",
+            unit_price: String(match.unitPrice),
+          }
+        : { description }
+    );
+  }
+
   function updateItem(key: string, patch: Partial<LineItem>) {
     setItems((prev) => prev.map((it) => (it.key === key ? { ...it, ...patch } : it)));
   }
 
   function addItem() {
-    setItems((prev) => [...prev, emptyLine()]);
+    setItems((prev) => [...prev, emptyLine(fromStock)]);
   }
 
   function removeItem(key: string) {
@@ -233,11 +277,16 @@ export function OrderForm({ existing }: { existing?: ExistingOrder }) {
   );
 
   async function save() {
-    if (!supplier.trim()) return setError("Supplier is required.");
+    if (fromStock && !jobId) return setError("Choose the job the stock is for.");
+    if (!fromStock && !supplier.trim()) return setError("Supplier is required.");
     if (!project.trim()) return setError("Project is required.");
 
     const validItems = items.filter((it) => it.description.trim());
     if (validItems.length === 0) return setError("Add at least one line item.");
+    // No bill will ever correct these, so they have to be right here.
+    if (fromStock && validItems.some((it) => !(Number(it.quantity) > 0) || !(Number(it.unit_price) > 0))) {
+      return setError("Enter a quantity and price for every line - the cost goes straight on the job.");
+    }
 
     setSaving(true);
     setError(null);
@@ -245,10 +294,18 @@ export function OrderForm({ existing }: { existing?: ExistingOrder }) {
 
     let orderId: string | null = existing?.id ?? null;
     const orderPayload = {
-      supplier: supplier.trim(),
+      supplier: fromStock ? STOCK_SUPPLIER : supplier.trim(),
       project: project.trim(),
       job_id: jobId || null,
+      // Left out for ordinary orders, so they save with or without orders_from_stock.sql.
+      ...(fromStock || existing?.from_stock ? { from_stock: fromStock } : {}),
     };
+    const saveError = (message: string) =>
+      setError(
+        message.includes("from_stock")
+          ? "From stock isn't set up yet - run supabase/orders_from_stock.sql in the Supabase SQL Editor."
+          : "Couldn't save — " + message
+      );
     if (orderId) {
       const { error } = await supabase
         .from("orders")
@@ -256,7 +313,7 @@ export function OrderForm({ existing }: { existing?: ExistingOrder }) {
         .eq("id", orderId);
       if (error) {
         setSaving(false);
-        return setError("Couldn't save — " + error.message);
+        return saveError(error.message);
       }
     } else {
       const { data, error } = await supabase
@@ -266,7 +323,7 @@ export function OrderForm({ existing }: { existing?: ExistingOrder }) {
         .single();
       if (error || !data) {
         setSaving(false);
-        return setError("Couldn't save — " + (error?.message ?? "unknown error"));
+        return saveError(error?.message ?? "unknown error");
       }
       orderId = data.id;
     }
@@ -319,6 +376,8 @@ export function OrderForm({ existing }: { existing?: ExistingOrder }) {
     }
 
     setSaving(false);
+    // Nothing to send to a supplier.
+    if (fromStock) return leaveOrders();
     setSavedOrderId(orderId);
     setPostSaveStep("ask");
   }
@@ -397,8 +456,23 @@ export function OrderForm({ existing }: { existing?: ExistingOrder }) {
       </div>
 
       <div className="rounded-xl border border-border bg-surface p-5 shadow-sm">
+        <label className="mb-4 flex cursor-pointer items-start gap-2.5 rounded-lg border border-border bg-background px-3.5 py-3">
+          <input
+            type="checkbox"
+            checked={fromStock}
+            onChange={(e) => toggleFromStock(e.target.checked)}
+            className="mt-0.5 h-4 w-4 accent-brand-red"
+          />
+          <span className="text-sm">
+            <span className="font-semibold text-ink">From stock</span>
+            <span className="block text-muted">
+              Taken from our own stock, so no invoice is coming. Saving puts the cost straight on the job.
+            </span>
+          </span>
+        </label>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label="Supplier" required>
+          {!fromStock && (
+            <Field label="Supplier" required>
             <input
               className={inputClass}
               value={supplier}
@@ -413,7 +487,8 @@ export function OrderForm({ existing }: { existing?: ExistingOrder }) {
               ))}
             </datalist>
           </Field>
-          <Field label="Job">
+          )}
+          <Field label="Job" required={fromStock}>
             <select
               className={inputClass}
               value={jobId}
@@ -424,7 +499,7 @@ export function OrderForm({ existing }: { existing?: ExistingOrder }) {
                 if (job) setProject(job.name);
               }}
             >
-              <option value="">No job — free text project below</option>
+              <option value="">{fromStock ? "Choose the job…" : "No job — free text project below"}</option>
               {jobOptions.map((j) => (
                 <option key={j.id} value={j.id}>
                   {j.job_number ? `${j.job_number} — ${j.name}` : j.name}
@@ -485,6 +560,11 @@ export function OrderForm({ existing }: { existing?: ExistingOrder }) {
               <option key={d} value={d} />
             ))}
           </datalist>
+          <datalist id="stock-options">
+            {[...new Set(stockPrices.map((p) => p.description))].map((d) => (
+              <option key={d} value={d} />
+            ))}
+          </datalist>
           <datalist id="colour-options">
             {colourOptions.map((c) => (
               <option key={c} value={c} />
@@ -509,7 +589,7 @@ export function OrderForm({ existing }: { existing?: ExistingOrder }) {
                     </>
                   )}
                   <th className="w-24 px-3 py-2">Qty</th>
-                  <th className="w-32 px-3 py-2">Price</th>
+                  <th className="w-32 px-3 py-2">{fromStock ? "Price excl GST" : "Price"}</th>
                   <th className="w-32 px-3 py-2">Line total</th>
                   <th className="w-10 px-3 py-2" />
                 </tr>
@@ -532,8 +612,8 @@ export function OrderForm({ existing }: { existing?: ExistingOrder }) {
                           <input
                             className={inputClass + " w-full"}
                             value={it.description}
-                            onChange={(e) => updateItem(it.key, { description: e.target.value })}
-                            list="description-options"
+                            onChange={(e) => setDescription(it.key, e.target.value)}
+                            list={fromStock ? "stock-options" : "description-options"}
                             autoComplete="off"
                           />
                         </td>
@@ -561,7 +641,8 @@ export function OrderForm({ existing }: { existing?: ExistingOrder }) {
                         <input
                           className={inputClass + " w-full"}
                           value={it.description}
-                          onChange={(e) => updateItem(it.key, { description: e.target.value })}
+                          onChange={(e) => setDescription(it.key, e.target.value)}
+                          list={fromStock ? "stock-options" : undefined}
                           autoComplete="off"
                         />
                       </td>
@@ -624,7 +705,7 @@ export function OrderForm({ existing }: { existing?: ExistingOrder }) {
             disabled={saving}
             className="rounded-lg bg-ink px-4 py-2 text-sm font-semibold text-white transition hover:bg-black disabled:opacity-60"
           >
-            {saving ? "Saving…" : "Save order"}
+            {saving ? "Saving…" : fromStock ? "Save and add to job" : "Save order"}
           </button>
         </div>
       </div>
@@ -632,7 +713,7 @@ export function OrderForm({ existing }: { existing?: ExistingOrder }) {
       {confirmingDelete && existing && (
         <ConfirmDialog
           title="Delete order"
-          message={`Delete order for "${existing.project}"? This can't be undone.`}
+          message={`Delete order for "${existing.project}"? ${existing.from_stock ? "Its cost comes off the job too. " : ""}This can't be undone.`}
           confirming={deleting}
           confirmingLabel="Deleting…"
           error={deleteError}

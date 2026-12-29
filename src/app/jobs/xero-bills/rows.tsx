@@ -64,7 +64,7 @@ export function BillRow({
             disabled={pending}
             onClick={() => run(() => markBillStockAction(bill.id))}
             className="rounded-md px-2 py-1.5 text-sm text-ink-soft hover:bg-black/5"
-            title="Bought for stock - not on a job. Add paint used from stock to the job by hand (Budget & costs)."
+            title="Bought for stock - not on a job. When it gets used, add an order ticked From stock."
           >
             Stock
           </button>

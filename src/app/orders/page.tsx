@@ -7,6 +7,7 @@ type OrderRow = {
   project: string;
   project_number: string | null;
   order_date: string;
+  from_stock?: boolean;
   order_items: { line_total: number }[];
 };
 
@@ -16,7 +17,7 @@ export default async function OrdersPage() {
   const { data: orders } = await supabase
     .from("orders")
     .select(
-      "id, supplier, project, project_number, order_date, order_items(line_total)"
+      "*, order_items(line_total)"
     )
     .order("order_date", { ascending: false })
     .returns<OrderRow[]>();
@@ -27,6 +28,7 @@ export default async function OrdersPage() {
     project: o.project,
     project_number: o.project_number,
     order_date: o.order_date,
+    from_stock: o.from_stock ?? false,
     total: o.order_items.reduce((s, i) => s + Number(i.line_total), 0),
   }));
 

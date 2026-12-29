@@ -89,7 +89,7 @@ export default async function XeroBillsPage() {
       <section>
         <h2 className="mb-1 text-lg font-semibold text-ink">Stock ({(stock ?? []).length})</h2>
         <p className="mb-3 text-sm text-ink-soft">
-          Bills bought for stock - not on any job. When paint from stock is used, add it to that job by hand (the job&apos;s Budget &amp; costs, under Paint).
+          Bills bought for stock - not on any job. When paint from stock is used, add an order ticked &quot;From stock&quot; and the cost goes on that job.
         </p>
         {(stock ?? []).length === 0 ? (
           <Panel className="p-5 text-sm text-ink-soft">No bills marked as stock.</Panel>

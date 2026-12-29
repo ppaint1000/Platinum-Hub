@@ -1,5 +1,7 @@
 import { OrderForm } from "@/components/orders/OrderForm";
 
-export default function NewOrderPage() {
-  return <OrderForm />;
+// ?stock=1 starts with "From stock" ticked.
+export default async function NewOrderPage({ searchParams }: { searchParams: Promise<{ stock?: string }> }) {
+  const { stock } = await searchParams;
+  return <OrderForm key={stock ?? ""} startFromStock={stock === "1"} />;
 }

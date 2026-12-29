@@ -159,17 +159,17 @@ export default async function JobOverviewPage({ params }: { params: Promise<{ id
       .returns<{ id: string; order_number: string; created_at: string }[]>(),
     admin
       .from("orders")
-      .select("id, supplier, project, project_number, order_date, order_items(line_total)")
+      .select("*, order_items(line_total)")
       .eq("job_id", id)
       .order("order_date", { ascending: false })
-      .returns<{ id: string; supplier: string; project: string; project_number: string | null; order_date: string; order_items: { line_total: number }[] }[]>(),
+      .returns<{ id: string; supplier: string; project: string; project_number: string | null; order_date: string; from_stock?: boolean; order_items: { line_total: number }[] }[]>(),
   ]);
   const billed = await billedAgainstOrders([...(loggedOrders ?? []).map((o) => o.order_number), ...(hubOrders ?? []).map((o) => o.project_number)]);
   const orderCount = (loggedOrders ?? []).length + (hubOrders ?? []).length;
   const billedSum = [...billed.values()].flat().reduce((s, l) => s + l.amount, 0);
   const awaitingBill =
     (loggedOrders ?? []).filter((o) => !billed.get(orderKey(o.order_number))?.length).length +
-    (hubOrders ?? []).filter((o) => !billed.get(orderKey(o.project_number))?.length).length;
+    (hubOrders ?? []).filter((o) => !o.from_stock && !billed.get(orderKey(o.project_number))?.length).length;
 
   // On site now: shifts on this job's clock-in sites that are still open,
   // and today's finished ones, for the live clock card.
@@ -585,11 +585,11 @@ export default async function JobOverviewPage({ params }: { params: Promise<{ id
                         {o.supplier}
                       </Link>
                       <span className="text-xs text-ink-faint">
-                        {nzDate(o.order_date)} · ordered {money(o.order_items.reduce((s, i) => s + Number(i.line_total), 0))}
+                        {nzDate(o.order_date)} · {o.from_stock ? "on job costs" : "ordered"} {money(o.order_items.reduce((s, i) => s + Number(i.line_total), 0))}
                       </span>
                     </div>
                     <div className="mt-1">
-                      <BilledLines lines={billed.get(orderKey(o.project_number))} />
+                      {!o.from_stock && <BilledLines lines={billed.get(orderKey(o.project_number))} />}
                     </div>
                   </li>
                 ))}

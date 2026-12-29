@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Panel, Money, Button } from "@/components/ui";
 import { overBudgetColor } from "@/design/tailwind.tokens";
@@ -24,6 +25,8 @@ export type CostLineRow = {
   invoiceNumber: string | null;
   // Came from an approved Resene invoice line - moves with its invoice, not on its own.
   fromInvoice: boolean;
+  // Came from a "From stock" order - changed on that order, which keeps this in step.
+  stockOrderId: string | null;
 };
 
 export function CostLinesSection({
@@ -197,7 +200,11 @@ export function CostLineItem({
       </div>
       <div className="flex shrink-0 items-center gap-3">
         <Money value={line.amount} />
-        {moving ? (
+        {line.stockOrderId ? (
+          <Link href={`/orders/${line.stockOrderId}`} className="text-ink-faint underline hover:text-ink">
+            Edit order
+          </Link>
+        ) : moving ? (
           <>
             <select
               autoFocus

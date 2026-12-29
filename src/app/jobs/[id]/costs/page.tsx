@@ -32,6 +32,7 @@ type ActualCostRow = {
   amount: number;
   incurred_at: string;
   resene_invoice_line_id: string | null;
+  stock_order_id?: string | null;
   category: { label: string } | null;
 };
 
@@ -91,7 +92,7 @@ export default async function JobCostsPage({ params }: { params: Promise<{ id: s
       .returns<AwaitingInvoiceOrderRow[]>(),
     supabase
       .from("job_actual_costs")
-      .select("id, category_id, description, amount, incurred_at, resene_invoice_line_id, category:job_categories(label)")
+      .select("*, category:job_categories(label)")
       .eq("job_id", id)
       .order("incurred_at", { ascending: false })
       .returns<ActualCostRow[]>(),
@@ -170,6 +171,7 @@ export default async function JobCostsPage({ params }: { params: Promise<{ id: s
     incurredAt: c.incurred_at,
     invoiceNumber: c.resene_invoice_line_id ? invoiceNumberByLineId.get(c.resene_invoice_line_id) ?? null : null,
     fromInvoice: !!c.resene_invoice_line_id,
+    stockOrderId: c.stock_order_id ?? null,
   }));
 
   const categoryBudgetRows: CategoryBudgetRow[] = rows

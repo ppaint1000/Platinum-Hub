@@ -19,6 +19,7 @@ type OrderRow = {
   job_id: string | null;
   order_date: string;
   updated_at: string | null;
+  from_stock?: boolean;
   order_items: ItemRow[];
 };
 
@@ -33,7 +34,8 @@ export default async function EditOrderPage({
   const { data: order } = await supabase
     .from("orders")
     .select(
-      "id, supplier, project, project_number, job_id, order_date, updated_at, order_items(id, is_paint, description, colour, size, quantity, unit_price)"
+      // * so this still loads before orders_from_stock.sql has been run.
+      "*, order_items(id, is_paint, description, colour, size, quantity, unit_price)"
     )
     .eq("id", id)
     .order("sort_order", { referencedTable: "order_items" })
@@ -51,6 +53,7 @@ export default async function EditOrderPage({
         job_id: order.job_id,
         order_date: order.order_date,
         updated_at: order.updated_at,
+        from_stock: order.from_stock ?? false,
         items: order.order_items,
       }}
     />
