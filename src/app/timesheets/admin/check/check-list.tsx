@@ -7,7 +7,7 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { dayDifferences, isTime, sheetHours, type HubDay, type SheetDay } from '@/lib/timesheets/sheetCompare'
 import type { WeekFile } from '@/lib/timesheets/timesheetPhotos'
-import { assignFileAction, getTimesheetsAction, saveDaysAction, saveReadingsAction, setCheckedAction, tickAllAction, type DayEdit } from './actions'
+import { assignFileAction, dismissFileAction, getTimesheetsAction, saveDaysAction, saveReadingsAction, setCheckedAction, tickAllAction, type DayEdit } from './actions'
 import { SaveToFolder } from './save-to-folder'
 
 export type CheckPerson = {
@@ -97,13 +97,14 @@ export function CheckList(p: {
                 <a href={f.url} target="_blank" rel="noreferrer" className="underline">
                   From {f.from || 'no name'}
                 </a>
-                <select defaultValue="" disabled={pending} onChange={(e) => run(() => assignFileAction(f.id, e.target.value))} className={input} aria-label={`Whose timesheet, from ${f.from}`}>
+                <select defaultValue="" disabled={pending} onChange={(e) => e.target.value && run(() => (e.target.value === 'none' ? dismissFileAction(f.id) : assignFileAction(f.id, e.target.value)))} className={input} aria-label={`Whose timesheet, from ${f.from}`}>
                   <option value="">Choose…</option>
                   {p.everyone.map((x) => (
                     <option key={x.id} value={x.id}>
                       {x.name}
                     </option>
                   ))}
+                  <option value="none">Not a timesheet - remove it</option>
                 </select>
               </li>
             ))}

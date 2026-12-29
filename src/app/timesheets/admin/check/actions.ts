@@ -49,6 +49,23 @@ export async function assignFileAction(fileId: string, userId: string): Promise<
   return {}
 }
 
+// Not a timesheet: the file is deleted from the Hub (the email stays in
+// Gmail). Its row is kept, with no path, so it isn't fetched again.
+export async function dismissFileAction(fileId: string): Promise<Result> {
+  await admin()
+  const db = createAdminClient()
+  const { data: file } = await db.from('timesheet_files').select('path').eq('id', fileId).maybeSingle()
+  if (!file) return { error: "Couldn't find that file - refresh the page." }
+  if (file.path) {
+    const { error } = await db.storage.from('timesheet-photos').remove([file.path as string])
+    if (error) return { error: error.message }
+  }
+  const { error } = await db.from('timesheet_files').update({ path: '', user_id: null }).eq('id', fileId)
+  if (error) return { error: error.message }
+  revalidatePath(PAGE)
+  return {}
+}
+
 async function tick(userId: string, week: string, by: string) {
   const { total } = await hoursForPeriod(userId, addDays(week, -6), week)
   const { error } = await createAdminClient()

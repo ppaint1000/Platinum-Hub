@@ -183,6 +183,8 @@ export async function syncTimesheetFiles(weekEnding: string): Promise<{ added: n
         const userId = own ? null : byEmail.get(address) ?? null;
         const subject = msg.envelope?.subject ?? "";
         if (!userId && !TIMESHEET_SUBJECT.test(subject)) continue;
+        // The Hub's own emails, with their PDFs.
+        if (own && /^(re: |fwd: )*(timesheet confirmed|weekly timesheet report|timesheet check)/i.test(subject)) continue;
         // Staff send petrol receipts and invoices from the same address.
         if (/receipt|invoice|petrol|fuel/i.test(subject) && !TIMESHEET_SUBJECT.test(subject)) continue;
         for (const part of attachmentParts(msg.bodyStructure)) {
@@ -239,6 +241,8 @@ export async function weekFiles(weekEnding: string, nameOf: Map<string, string>)
     .from("timesheet_files")
     .select("id, user_id, sender_name, mime_type, path")
     .eq("week_ending", weekEnding)
+    // Marked "Not a timesheet" (see dismissFileAction).
+    .neq("path", "")
     .order("created_at")
     .order("source_key");
   if (error) return { files: [], error: error.message };
