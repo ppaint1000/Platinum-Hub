@@ -88,7 +88,7 @@ export function LogBook({ token, initial }: { token: string; initial: BookData }
         {tab === "week" && (
           <Week data={data} save={save} onGap={(start, end) => { setPrefill({ start, end, n: Date.now() }); go("log"); }} />
         )}
-        {tab === "book" && <Book data={data} save={save} />}
+        {tab === "book" && <Book token={token} data={data} save={save} />}
         {tab === "setup" && <Setup data={data} save={save} />}
       </main>
       <nav className={s.nav} aria-label="Log book">
@@ -247,21 +247,51 @@ function Week({ data, save, onGap }: { data: BookData; save: Save; onGap: (a: nu
   );
 }
 
-function Book({ data, save }: { data: BookData; save: Save }) {
+const onPhone = () =>
+  matchMedia("(pointer: coarse)").matches && !!navigator.canShare?.({ files: [new File(["x"], "x.pdf", { type: "application/pdf" })] });
+
+async function share(file: File): Promise<"done" | "tap" | "no"> {
+  if (!navigator.canShare?.({ files: [file] })) return "no";
+  try {
+    await navigator.share({ files: [file] });
+    return "done";
+  } catch (e) {
+    const name = (e as Error).name;
+    return name === "AbortError" ? "done" : name === "NotAllowedError" ? "tap" : "no";
+  }
+}
+
+function Book({ token, data, save }: { token: string; data: BookData; save: Save }) {
   const [show, setShow] = useState("All");
   const [edit, setEdit] = useState<Trip | null>(null);
   const trips = live(data).filter((t) => show === "All" || t.type === "Business").reverse();
   const fixes = corrections(data);
-  const download = async () => {
-    const file = new File([toCsv(data)], `${data.book.title}.csv`, { type: "text/csv" });
-    // On a phone, the share sheet can email it or save it to Files.
-    if (navigator.canShare?.({ files: [file] }) && matchMedia("(pointer: coarse)").matches) {
+  const [pdf, setPdf] = useState<{ file: File; of: BookData } | null>(null);
+  const [msg, setMsg] = useState<Msg>(null);
+  const print = async () => {
+    // On a computer the PDF opens in a new tab, ready to print. On a phone
+    // it goes to the share sheet, which has Print, Mail and Save to Files.
+    if (!onPhone()) return void window.open(`/logbook/${token}/pdf`, "_blank");
+    // Made again if the trips have changed since.
+    let file = pdf?.of === data ? pdf.file : null;
+    if (!file) {
+      setMsg({ text: "Making the PDF…" });
       try {
-        return await navigator.share({ files: [file] });
-      } catch (e) {
-        if ((e as Error).name === "AbortError") return;
+        const r = await fetch(`/logbook/${token}/pdf`);
+        if (!r.ok) throw new Error();
+        file = new File([await r.blob()], `${data.book.title}.pdf`, { type: "application/pdf" });
+      } catch {
+        return setMsg({ text: "Couldn’t make the PDF. Check your connection and try again.", bad: true });
       }
     }
+    setPdf({ file, of: data });
+    setMsg(null);
+    // If making it took too long, the phone wants a second tap to share it.
+    if ((await share(file)) === "tap") setMsg({ text: "The PDF is ready. Tap Print or PDF again to open it." });
+  };
+  const download = async () => {
+    const file = new File([toCsv(data)], `${data.book.title}.csv`, { type: "text/csv" });
+    if (onPhone() && (await share(file)) !== "no") return;
     const a = document.createElement("a");
     a.href = URL.createObjectURL(file);
     a.download = file.name;
@@ -272,7 +302,11 @@ function Book({ data, save }: { data: BookData; save: Save }) {
     <section>
       <h2>Log book</h2>
       <dl className={s.facts}>{facts(data).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-      <button onClick={download}>Download for Excel</button>
+      <div className={s.chips}>
+        <button onClick={print}>Print or PDF</button>
+        <button onClick={download}>Download for Excel</button>
+      </div>
+      <Note msg={msg} />
       <div className={s.gapTop}>
         <Choice name="show" label="Show" options={[["Business", "Business trips"], ["All", "All trips"]]} value={show} onChange={setShow} />
       </div>
