@@ -23,7 +23,8 @@ const amount = (h: number) => `${Math.round(h * 100) / 100} h`
 export function dayDifferences(sheet: SheetDay | null, hub: HubDay | null): string[] {
   const written = !!sheet && isTime(sheet.start) && isTime(sheet.finish)
   if (hub?.open) return ['still clocked on in the Hub']
-  if (!written && !hub) return sheet?.note ? [sheet.note] : []
+  // A public holiday nobody worked is nothing to look at.
+  if (!written && !hub) return sheet?.note && !/^public holiday/i.test(sheet.note) ? [sheet.note] : []
   if (!written) return [sheet?.note ? `${sheet.note} - but clocked in the Hub` : 'not on the timesheet']
   if (!hub) return ['not in the Hub']
   const out: string[] = []
