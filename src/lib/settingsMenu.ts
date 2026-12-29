@@ -64,6 +64,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     items: [
       { href: "/fleet/vehicles", label: "Vehicles", description: "The vans and utes, rego and service details.", who: "staff" },
       { href: "/fleet/drivers", label: "Drivers", description: "Who drives which vehicle.", who: "staff" },
+      { href: "/logbooks", label: "Log books", description: "Private links to the IRD vehicle log books.", who: "admin" },
     ],
   },
 ];

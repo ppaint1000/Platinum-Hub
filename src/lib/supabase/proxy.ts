@@ -77,6 +77,8 @@ export async function updateSession(request: NextRequest, event?: NextFetchEvent
     path.startsWith("/r/") ||
     // "Inspect now" from a ladder reminder email (signed per person and ladder).
     path.startsWith("/l/") ||
+    // Vehicle log books (secret token per book; not /logbooks, which lists them).
+    path.startsWith("/logbook/") ||
     // "I've read this" on a Hub WARNING email (secret token in the link).
     path.startsWith("/security/ack/");
 
