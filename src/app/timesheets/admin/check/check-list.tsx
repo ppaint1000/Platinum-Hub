@@ -182,6 +182,18 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
   const changed = open ? rows.filter((r) => r.date <= today && isChanged(r)) : []
   const set = (r: (typeof rows)[number], patch: Partial<DayEdit>) => setEdits({ ...edits, [r.date]: { ...valueOf(r), ...patch } })
 
+  // Picking a job also fills the other new days at the same place of work.
+  const pickJob = (r: (typeof rows)[number], siteId: string | null) => {
+    const place = r.sheet?.place?.trim().toLowerCase()
+    const next = { ...edits, [r.date]: { ...valueOf(r), siteId } }
+    for (const o of rows) {
+      if (o === r || o.hub || !place || o.sheet?.place?.trim().toLowerCase() !== place) continue
+      const v = next[o.date] ?? valueOf(o)
+      if (!v.siteId) next[o.date] = { ...v, siteId }
+    }
+    setEdits(next)
+  }
+
   const run = (fn: () => Promise<{ error?: string }>) => {
     setError('')
     start(async () => {
@@ -288,6 +300,7 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
                     <td className="py-1.5 pr-3 font-medium whitespace-nowrap">{day}</td>
                     <td className="py-1.5 pr-3">
                       {r.sheet && isTime(r.sheet.start) && isTime(r.sheet.finish) ? `${r.sheet.start}-${r.sheet.finish}, ${r.sheet.lunch} min` : r.sheet?.note ?? '-'}
+                      {r.sheet?.note && isTime(r.sheet.start) && <span className="block text-xs text-amber-800">{r.sheet.note}</span>}
                       {r.sheet?.place && <span className="block text-xs text-black/60">{r.sheet.place}</span>}
                     </td>
                     <td className="py-1.5 pr-3">
@@ -310,7 +323,7 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
                             </button>
                           )}
                           {!r.hub && (v.start || v.finish) && (
-                            <select value={v.siteId ?? ''} onChange={(e) => set(r, { siteId: e.target.value || null })} className={`${input} max-w-56 ${v.siteId ? '' : 'border-amber-500 bg-amber-50'}`} aria-label={`${person.name} ${day} job`}>
+                            <select value={v.siteId ?? ''} onChange={(e) => pickJob(r, e.target.value || null)} className={`${input} max-w-56 ${v.siteId ? '' : 'border-amber-500 bg-amber-50'}`} aria-label={`${person.name} ${day} job`}>
                               <option value="">Which job?</option>
                               {sites.map((s) => (
                                 <option key={s.id} value={s.id}>
