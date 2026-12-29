@@ -11,6 +11,7 @@ import { hoursForPeriod } from '@/lib/xero/timesheets'
 import { addDays, nzDateKey, nzTimeString, nzTodayDateString } from '@/lib/timesheets/formatNZ'
 import { recentWeekEndings, weekEndingLabel, weekFiles } from '@/lib/timesheets/timesheetPhotos'
 import { isTime, type HubDay, type SheetDay } from '@/lib/timesheets/sheetCompare'
+import { serverState } from '@/lib/timesheets/serverLink'
 import { CheckList, type CheckPerson } from './check-list'
 
 // "Get timesheets from Gmail" can take a while.
@@ -68,7 +69,7 @@ export default async function TimesheetCheckPage({ searchParams }: { searchParam
   ])
 
   const nameOf = new Map((people ?? []).map((p) => [p.id, p.full_name]))
-  const { files, error: filesError } = await weekFiles(week, nameOf)
+  const [{ files, error: filesError }, server] = await Promise.all([weekFiles(week, nameOf), serverState()])
   // The tables come from supabase/timesheet_check.sql.
   const setupError = sheets.error ?? checks.error ?? (filesError ? { message: filesError } : null)
 
@@ -161,6 +162,7 @@ export default async function TimesheetCheckPage({ searchParams }: { searchParam
           people={shown}
           everyone={(people ?? []).map((p) => ({ id: p.id, name: p.full_name }))}
           files={files}
+          server={server}
           sites={sites ?? []}
         />
       )}

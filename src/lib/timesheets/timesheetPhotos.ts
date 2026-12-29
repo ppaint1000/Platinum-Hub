@@ -184,7 +184,9 @@ export async function syncTimesheetFiles(weekEnding: string): Promise<{ added: n
         const subject = msg.envelope?.subject ?? "";
         if (!userId && !TIMESHEET_SUBJECT.test(subject)) continue;
         // The Hub's own emails, with their PDFs.
-        if (own && /^(re: |fwd: )*(timesheet confirmed|weekly timesheet report|timesheet check)/i.test(subject)) continue;
+        // The weekly report goes in the folder; the others don't.
+        const report = own && /^weekly timesheet report/i.test(subject) && subject.includes(weekEnding);
+        if (own && !report && /^(re: |fwd: )*(timesheet confirmed|weekly timesheet report|timesheet check)/i.test(subject)) continue;
         // Staff send petrol receipts and invoices from the same address.
         if (/receipt|invoice|petrol|fuel/i.test(subject) && !TIMESHEET_SUBJECT.test(subject)) continue;
         for (const part of attachmentParts(msg.bodyStructure)) {
@@ -201,7 +203,7 @@ export async function syncTimesheetFiles(weekEnding: string): Promise<{ added: n
           if (!("content" in dl) || !dl.content) continue;
           const chunks: Buffer[] = [];
           for await (const chunk of dl.content) chunks.push(Buffer.from(chunk));
-          const path = `${weekEnding}/sheets/${key}.${ext}`;
+          const path = `${weekEnding}/${report ? "other" : "sheets"}/${key}.${ext}`;
           const up = await db.storage.from(BUCKET).upload(path, Buffer.concat(chunks), { contentType: MIME[ext], upsert: true });
           if (up.error) throw new Error(`Couldn't store ${name}: ${up.error.message}`);
           const { error } = await db.from("timesheet_files").upsert(
@@ -222,6 +224,38 @@ export async function syncTimesheetFiles(weekEnding: string): Promise<{ added: n
           added++;
         }
       }
+      // Contractors' invoices from Invoice Simple: the email only has a link.
+      const invoices = (await client.search({ gmraw: `from:getinvoicesimple.com subject:"New invoice" after:${from} before:${to} -in:spam -in:trash` }, { uid: true })) || [];
+      for (const msg of invoices.length ? await client.fetchAll(invoices, { envelope: true, bodyStructure: true, uid: true }, { uid: true }) : []) {
+        const [, number, business] = /^New invoice (\S+) from (.+)$/i.exec(msg.envelope?.subject ?? "") ?? [];
+        // Sent again under the same number: once is enough.
+        const key = `invoice-${safeName(number ?? "")}-${safeName(business ?? "").slice(0, 40)}`;
+        if (!number || got.has(key)) continue;
+        if (Date.now() - started > SYNC_MS) {
+          more = true;
+          continue;
+        }
+        const pdf = await invoicePdf(client, msg.uid, msg.bodyStructure);
+        if (!pdf) continue;
+        const path = `${weekEnding}/other/${key.replace(/[^\w-]+/g, "_")}.pdf`;
+        const up = await db.storage.from(BUCKET).upload(path, pdf, { contentType: MIME.pdf, upsert: true });
+        if (up.error) throw new Error(`Couldn't store invoice ${number}: ${up.error.message}`);
+        const first = safeName(business.split(" ")[0]);
+        const { error } = await db.from("timesheet_files").upsert(
+          {
+            week_ending: weekEnding,
+            sender_name: business,
+            source_key: key,
+            original_name: `${first} invoice week ending ${weekEndingLabel(weekEnding)} ${safeName(number)}.pdf`,
+            mime_type: MIME.pdf,
+            path,
+          },
+          { onConflict: "week_ending,source_key", ignoreDuplicates: true },
+        );
+        if (error) throw new Error(error.message);
+        got.add(key);
+        added++;
+      }
     } finally {
       lock.release();
     }
@@ -231,7 +265,33 @@ export async function syncTimesheetFiles(weekEnding: string): Promise<{ added: n
   return { added, more };
 }
 
-export type WeekFile = { id: string; userId: string | null; from: string; mime: string; name: string; url: string };
+// The PDF behind an Invoice Simple email's link, or null if it can't be had.
+async function invoicePdf(client: ImapFlow, uid: number, body: MessageStructureObject | undefined): Promise<Buffer | null> {
+  try {
+    const textPart = (n: MessageStructureObject | undefined): MessageStructureObject | null =>
+      !n ? null : n.type === "text/plain" ? n : (n.childNodes ?? []).map(textPart).find(Boolean) ?? null;
+    const part = textPart(body);
+    if (!part) return null;
+    const dl = await client.download(String(uid), part.part ?? "1", { uid: true });
+    if (!("content" in dl) || !dl.content) return null;
+    const chunks: Buffer[] = [];
+    for await (const chunk of dl.content) chunks.push(Buffer.from(chunk));
+    const link = /https:\/\/doc\.getinvoicesimple\.com\/v\/[\w-]+\/[\w-]+/.exec(Buffer.concat(chunks).toString("utf8"))?.[0];
+    if (!link) return null;
+    const page = await fetch(link, { signal: AbortSignal.timeout(8000) });
+    const code = /app\.invoicesimple\.com\/v\/([A-Za-z0-9]+)/.exec(`${page.url} ${await page.text()}`)?.[1];
+    if (!code) return null;
+    const res = await fetch(`https://pdf2.invoicesimple.com/${code}.pdf?timeZone=Pacific%2FAuckland`, { signal: AbortSignal.timeout(15000) });
+    const pdf = Buffer.from(await res.arrayBuffer());
+    return res.ok && pdf.subarray(0, 4).toString() === "%PDF" ? pdf : null;
+  } catch (e) {
+    console.error("invoicePdf", e);
+    return null;
+  }
+}
+
+// other = not someone's timesheet: an invoice or the Hub's weekly report.
+export type WeekFile = { id: string; userId: string | null; from: string; mime: string; name: string; url: string; other: boolean };
 
 // The week's stored files, each with a link that lasts an hour, named the
 // way they're filed: "Amir Sadeghi - Week ending 08-11-2026.jpg".
@@ -239,7 +299,7 @@ export async function weekFiles(weekEnding: string, nameOf: Map<string, string>)
   const db = createAdminClient();
   const { data, error } = await db
     .from("timesheet_files")
-    .select("id, user_id, sender_name, mime_type, path")
+    .select("id, user_id, sender_name, original_name, mime_type, path")
     .eq("week_ending", weekEnding)
     // Marked "Not a timesheet" (see dismissFileAction).
     .neq("path", "")
@@ -253,6 +313,10 @@ export async function weekFiles(weekEnding: string, nameOf: Map<string, string>)
   return {
     error: null,
     files: data.map((f) => {
+      const other = (f.path as string).includes("/other/");
+      if (other) {
+        return { id: f.id as string, userId: null, from: "", mime: MIME.pdf, name: f.original_name as string, url: urlOf.get(f.path as string) ?? "", other };
+      }
       const person = safeName((f.user_id && nameOf.get(f.user_id as string)) || `Unknown (${f.sender_name ?? "no name"})`);
       const k = (count.get(person) ?? 0) + 1;
       count.set(person, k);
@@ -263,6 +327,7 @@ export async function weekFiles(weekEnding: string, nameOf: Map<string, string>)
         mime: (f.mime_type as string | null) ?? "",
         name: `${person} - Week ending ${weekEndingLabel(weekEnding)}${k > 1 ? ` (${k})` : ""}.${extOf(f.path as string)}`,
         url: urlOf.get(f.path as string) ?? "",
+        other,
       };
     }),
   };

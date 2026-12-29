@@ -7,7 +7,8 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { dayDifferences, isTime, sheetHours, type HubDay, type SheetDay } from '@/lib/timesheets/sheetCompare'
 import type { WeekFile } from '@/lib/timesheets/timesheetPhotos'
-import { assignFileAction, dismissFileAction, getTimesheetsAction, saveDaysAction, saveReadingsAction, setCheckedAction, tickAllAction, type DayEdit } from './actions'
+import type { ServerState } from '@/lib/timesheets/serverLink'
+import { answerServerAction, assignFileAction, dismissFileAction, getTimesheetsAction, saveDaysAction, saveReadingsAction, setCheckedAction, tickAllAction, type DayEdit } from './actions'
 import { SaveToFolder } from './save-to-folder'
 
 export type CheckPerson = {
@@ -35,6 +36,7 @@ export function CheckList(p: {
   people: CheckPerson[]
   everyone: { id: string; name: string }[]
   files: WeekFile[]
+  server: ServerState
   sites: Site[]
 }) {
   const router = useRouter()
@@ -62,7 +64,8 @@ export function CheckList(p: {
   }
   const payroll = p.people.filter((x) => x.onPayroll)
   const others = p.people.filter((x) => !x.onPayroll)
-  const unknown = p.files.filter((f) => !f.userId)
+  const unknown = p.files.filter((f) => !f.userId && !f.other)
+  const extras = p.files.filter((f) => f.other)
   const done = payroll.filter((x) => x.ticked).length
   const ready = p.people.filter((x) => !x.ticked && agrees(x))
   const anySent = p.people.some((x) => x.sentHours !== null)
@@ -75,7 +78,7 @@ export function CheckList(p: {
         <button onClick={() => run(fetchAll)} disabled={pending} className="rounded-md bg-black px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
           {pending ? 'Working…' : 'Get timesheets from Gmail'}
         </button>
-        <SaveToFolder folder={p.folder} files={p.files} />
+        {!p.server.name && <SaveToFolder folder={p.folder} files={p.files} />}
         {ready.length > 0 && (
           <button onClick={() => run(() => tickAllAction(ready.map((x) => x.id), p.week))} disabled={pending} className="rounded-md bg-green-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
             Tick the {ready.length} that agree
@@ -86,6 +89,35 @@ export function CheckList(p: {
         </span>
         {message && <p role="status" className={`w-full text-sm font-semibold ${message.ok ? 'text-green-800' : 'text-red-700'}`}>{message.text}</p>}
       </div>
+
+      {p.server.pending && (
+        <section className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">
+          <p className="basis-full sm:basis-auto">
+            <strong>{p.server.pending.name}</strong> wants to collect the timesheet files. Only allow it if it shows the code <strong className="tabular-nums">{p.server.pending.code}</strong>.
+          </p>
+          <button onClick={() => run(() => answerServerAction(p.server.pending!.code, true))} disabled={pending} className="rounded-md bg-black px-4 py-2 font-semibold text-white disabled:opacity-50">
+            Allow
+          </button>
+          <button onClick={() => run(() => answerServerAction(p.server.pending!.code, false))} disabled={pending} className="rounded-md border border-black/20 bg-white px-4 py-2 disabled:opacity-50">
+            No
+          </button>
+        </section>
+      )}
+      {(p.server.name || extras.length > 0) && (
+        <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-black/60">
+          {p.server.name && (
+            <span>
+              Files save themselves to the server ({p.server.name})
+              {p.server.seen && `, last checked ${new Date(p.server.seen).toLocaleString('en-NZ', { timeZone: 'Pacific/Auckland', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`}.
+            </span>
+          )}
+          {extras.map((f) => (
+            <a key={f.id} href={f.url} target="_blank" rel="noreferrer" className="underline">
+              {f.name}
+            </a>
+          ))}
+        </p>
+      )}
 
       {unknown.length > 0 && (
         <section className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">

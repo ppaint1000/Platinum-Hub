@@ -66,6 +66,16 @@ export async function dismissFileAction(fileId: string): Promise<Result> {
   return {}
 }
 
+// The office server asking to collect the week's files.
+export async function answerServerAction(code: string, allow: boolean): Promise<Result> {
+  await admin()
+  const { answerServer } = await import('@/lib/timesheets/serverLink')
+  const error = await answerServer(code, allow)
+  if (error) return { error }
+  revalidatePath(PAGE)
+  return { message: allow ? 'Allowed. The files will be on the server within the hour.' : 'Turned down.' }
+}
+
 async function tick(userId: string, week: string, by: string) {
   const { total } = await hoursForPeriod(userId, addDays(week, -6), week)
   const { error } = await createAdminClient()
