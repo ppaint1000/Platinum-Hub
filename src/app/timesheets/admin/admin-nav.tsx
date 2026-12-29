@@ -12,6 +12,7 @@ const links = [
   { href: '/timesheets/admin/change-requests', label: 'Change Requests', adminOnly: true },
   { href: '/timesheets/admin/reports', label: 'Reports', adminOnly: true },
   { href: '/timesheets/admin/reports/by-job', label: 'Hours by Job', adminOnly: true },
+  { href: '/timesheets/admin/check', label: 'Timesheet Check', adminOnly: true },
   { href: '/timesheets/admin/xero', label: 'Xero Payroll', adminOnly: true },
   { href: '/timesheets/admin/timesheet-photos', label: 'Timesheet Photos', adminOnly: true },
   { href: '/timesheets/admin/supervisor-visits', label: 'Supervisor Visits', adminOnly: true },

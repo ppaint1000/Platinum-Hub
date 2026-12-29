@@ -122,3 +122,130 @@ export async function collectTimesheetPhotos(weekEnding: string): Promise<Photos
     people: [...new Set(found.map((a) => a.person))],
   };
 }
+
+// ---- Timesheet Check: the same emails, kept file by file ----
+
+const BUCKET = "timesheet-photos";
+const MIME: Record<string, string> = {
+  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp", heic: "image/heic", heif: "image/heif", pdf: "application/pdf",
+};
+// Phones send signature logos and calendar invites too - photos and PDFs only.
+const extOf = (name: string) => (name.includes(".") ? name.split(".").pop()!.toLowerCase() : "");
+
+// Fetch the week's emailed timesheets that aren't in the Hub yet and store
+// each one against the person who sent it. Returns how many were new.
+export async function syncTimesheetFiles(weekEnding: string): Promise<number> {
+  const user = process.env.GMAIL_USER;
+  const pass = process.env.GMAIL_APP_PASSWORD;
+  if (!user || !pass) throw new Error("Email isn't set up on the Hub (GMAIL_USER / GMAIL_APP_PASSWORD).");
+  const db = createAdminClient();
+  const [{ data: staff }, { data: have, error: haveError }, { data: known }] = await Promise.all([
+    db.from("profiles").select("id, email").is("deleted_at", null).returns<{ id: string; email: string | null }[]>(),
+    db.from("timesheet_files").select("source_key").eq("week_ending", weekEnding),
+    db.from("timesheet_files").select("sender_email, user_id").not("sender_email", "is", null).not("user_id", "is", null).order("created_at"),
+  ]);
+  if (haveError) throw new Error(haveError.message);
+  const got = new Set((have ?? []).map((h) => h.source_key as string));
+  // Login emails, plus any other address already matched to someone here.
+  const byEmail = new Map<string, string>();
+  for (const k of known ?? []) byEmail.set(k.sender_email as string, k.user_id as string);
+  for (const p of staff ?? []) if (p.email) byEmail.set(p.email.trim().toLowerCase(), p.id);
+
+  const { error: bucketError } = await db.storage.getBucket(BUCKET);
+  if (bucketError) await db.storage.createBucket(BUCKET, { public: false });
+
+  const from = gmailDate(addDays(weekEnding, -1));
+  const to = gmailDate(addDays(weekEnding, 6));
+  const client = new ImapFlow({ host: "imap.gmail.com", port: 993, secure: true, auth: { user, pass }, logger: false });
+  await client.connect();
+  let added = 0;
+  try {
+    const lock = await client.getMailboxLock("[Gmail]/All Mail");
+    try {
+      const window = `has:attachment after:${from} before:${to} -in:spam -in:trash`;
+      const uids = new Set<number>();
+      // From staff, and timesheets the office emailed to itself.
+      for (const q of [`${window} -from:me`, `${window} from:me to:me subject:(timesheet OR "time sheet")`]) {
+        for (const u of (await client.search({ gmraw: q }, { uid: true })) || []) uids.add(u);
+      }
+      const messages = uids.size ? await client.fetchAll([...uids], { envelope: true, bodyStructure: true, uid: true }, { uid: true }) : [];
+      for (const msg of messages) {
+        const sender = msg.envelope?.from?.[0];
+        const address = sender?.address?.trim().toLowerCase() ?? "";
+        const own = address === user.toLowerCase() || !address;
+        const userId = own ? null : byEmail.get(address) ?? null;
+        if (!userId && !TIMESHEET_SUBJECT.test(msg.envelope?.subject ?? "")) continue;
+        for (const part of attachmentParts(msg.bodyStructure)) {
+          const name = safeName(part.dispositionParameters?.filename ?? part.parameters?.name ?? "attachment");
+          const ext = extOf(name);
+          if (!MIME[ext]) continue;
+          const key = `${msg.uid}-${part.part}`;
+          if (got.has(key)) continue;
+          const dl = await client.download(String(msg.uid), part.part!, { uid: true });
+          if (!("content" in dl) || !dl.content) continue;
+          const chunks: Buffer[] = [];
+          for await (const chunk of dl.content) chunks.push(Buffer.from(chunk));
+          const path = `${weekEnding}/sheets/${key}.${ext}`;
+          const up = await db.storage.from(BUCKET).upload(path, Buffer.concat(chunks), { contentType: MIME[ext], upsert: true });
+          if (up.error) throw new Error(`Couldn't store ${name}: ${up.error.message}`);
+          const { error } = await db.from("timesheet_files").upsert(
+            {
+              week_ending: weekEnding,
+              user_id: userId,
+              sender_email: own ? null : address,
+              sender_name: own ? msg.envelope?.subject ?? null : sender?.name ?? address,
+              source_key: key,
+              original_name: name,
+              mime_type: MIME[ext],
+              path,
+            },
+            { onConflict: "week_ending,source_key", ignoreDuplicates: true },
+          );
+          if (error) throw new Error(error.message);
+          got.add(key);
+          added++;
+        }
+      }
+    } finally {
+      lock.release();
+    }
+  } finally {
+    await client.logout().catch(() => undefined);
+  }
+  return added;
+}
+
+export type WeekFile = { id: string; userId: string | null; from: string; mime: string; name: string; url: string };
+
+// The week's stored files, each with a link that lasts an hour, named the
+// way they're filed: "Amir Sadeghi - Week ending 08-11-2026.jpg".
+export async function weekFiles(weekEnding: string, nameOf: Map<string, string>): Promise<{ files: WeekFile[]; error: string | null }> {
+  const db = createAdminClient();
+  const { data, error } = await db
+    .from("timesheet_files")
+    .select("id, user_id, sender_name, mime_type, path")
+    .eq("week_ending", weekEnding)
+    .order("created_at")
+    .order("source_key");
+  if (error) return { files: [], error: error.message };
+  if (!data.length) return { files: [], error: null };
+  const { data: links } = await db.storage.from(BUCKET).createSignedUrls(data.map((f) => f.path as string), 3600);
+  const urlOf = new Map((links ?? []).map((l) => [l.path, l.signedUrl]));
+  const count = new Map<string, number>();
+  return {
+    error: null,
+    files: data.map((f) => {
+      const person = safeName((f.user_id && nameOf.get(f.user_id as string)) || `Unknown (${f.sender_name ?? "no name"})`);
+      const k = (count.get(person) ?? 0) + 1;
+      count.set(person, k);
+      return {
+        id: f.id as string,
+        userId: f.user_id as string | null,
+        from: (f.sender_name as string | null) ?? "",
+        mime: (f.mime_type as string | null) ?? "",
+        name: `${person} - Week ending ${weekEndingLabel(weekEnding)}${k > 1 ? ` (${k})` : ""}.${extOf(f.path as string)}`,
+        url: urlOf.get(f.path as string) ?? "",
+      };
+    }),
+  };
+}
