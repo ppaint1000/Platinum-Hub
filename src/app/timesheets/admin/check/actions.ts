@@ -20,16 +20,16 @@ async function admin() {
   return profile
 }
 
-type Result = { error?: string; message?: string }
+type Result = { error?: string; message?: string; added?: number; more?: boolean }
 
 export async function getTimesheetsAction(week: string): Promise<Result> {
   await admin()
   if (!isSunday(week)) return { error: 'Pick a week ending (a Sunday).' }
   try {
     const { syncTimesheetFiles } = await import('@/lib/timesheets/timesheetPhotos')
-    const n = await syncTimesheetFiles(week)
+    const { added, more } = await syncTimesheetFiles(week)
     revalidatePath(PAGE)
-    return { message: n ? `${n} new timesheet file${n === 1 ? '' : 's'}.` : 'No new timesheets in Gmail.' }
+    return { added, more }
   } catch (e) {
     const msg = e instanceof Error ? e.message : 'Something went wrong.'
     return {

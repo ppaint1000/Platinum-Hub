@@ -49,6 +49,17 @@ export function CheckList(p: {
       router.refresh()
     })
   }
+  // A big week takes more than one go - carry on until it's all in.
+  const fetchAll = async () => {
+    let added = 0
+    for (let go = 0; go < 8; go++) {
+      const r = await getTimesheetsAction(p.week)
+      if (r.error) return r
+      added += r.added ?? 0
+      if (!r.more) return { message: added ? `${added} new timesheet file${added === 1 ? '' : 's'}.` : 'No new timesheets in Gmail.' }
+    }
+    return { error: 'There are still more to get - press Get timesheets again.' }
+  }
   const payroll = p.people.filter((x) => x.onPayroll)
   const others = p.people.filter((x) => !x.onPayroll)
   const unknown = p.files.filter((f) => !f.userId)
@@ -61,7 +72,7 @@ export function CheckList(p: {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3 rounded-lg border border-black/10 bg-white p-4">
-        <button onClick={() => run(() => getTimesheetsAction(p.week))} disabled={pending} className="rounded-md bg-black px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+        <button onClick={() => run(fetchAll)} disabled={pending} className="rounded-md bg-black px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
           {pending ? 'Working…' : 'Get timesheets from Gmail'}
         </button>
         <SaveToFolder folder={p.folder} files={p.files} />

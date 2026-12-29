@@ -26,6 +26,9 @@ export type PhotosResult = { zip: Buffer; folder: string; files: string[]; peopl
 
 const gmailDate = (day: string) => day.replaceAll("-", "/");
 const TIMESHEET_SUBJECT = /time\s*-?\s*sheet/i;
+// Phone photos are 2-5 MB. The mail library's own 64 KB pieces mean a trip
+// to Gmail for each one, which takes minutes for a week of timesheets.
+const CHUNK = 4 * 1024 * 1024;
 
 function attachmentParts(node: MessageStructureObject | undefined, out: MessageStructureObject[] = []) {
   if (!node) return out;
@@ -82,7 +85,7 @@ export async function collectTimesheetPhotos(weekEnding: string): Promise<Photos
           if (!staffName && !TIMESHEET_SUBJECT.test(msg.envelope?.subject ?? "")) continue;
           const person = safeName(staffName ?? sender?.name ?? address.split("@")[0]);
           for (const part of attachmentParts(msg.bodyStructure)) {
-            const dl = await client.download(String(msg.uid), part.part!, { uid: true });
+            const dl = await client.download(String(msg.uid), part.part!, { uid: true, chunkSize: CHUNK });
             if (!("content" in dl) || !dl.content) continue;
             const chunks: Buffer[] = [];
             for await (const chunk of dl.content) chunks.push(Buffer.from(chunk));
@@ -133,8 +136,11 @@ const MIME: Record<string, string> = {
 const extOf = (name: string) => (name.includes(".") ? name.split(".").pop()!.toLowerCase() : "");
 
 // Fetch the week's emailed timesheets that aren't in the Hub yet and store
-// each one against the person who sent it. Returns how many were new.
-export async function syncTimesheetFiles(weekEnding: string): Promise<number> {
+// each one against the person who sent it. Stops after 35 seconds with
+// more = true, well inside the server's limit; run it again to carry on.
+const SYNC_MS = 35_000;
+export async function syncTimesheetFiles(weekEnding: string): Promise<{ added: number; more: boolean }> {
+  const started = Date.now();
   const user = process.env.GMAIL_USER;
   const pass = process.env.GMAIL_APP_PASSWORD;
   if (!user || !pass) throw new Error("Email isn't set up on the Hub (GMAIL_USER / GMAIL_APP_PASSWORD).");
@@ -159,6 +165,7 @@ export async function syncTimesheetFiles(weekEnding: string): Promise<number> {
   const client = new ImapFlow({ host: "imap.gmail.com", port: 993, secure: true, auth: { user, pass }, logger: false });
   await client.connect();
   let added = 0;
+  let more = false;
   try {
     const lock = await client.getMailboxLock("[Gmail]/All Mail");
     try {
@@ -174,14 +181,21 @@ export async function syncTimesheetFiles(weekEnding: string): Promise<number> {
         const address = sender?.address?.trim().toLowerCase() ?? "";
         const own = address === user.toLowerCase() || !address;
         const userId = own ? null : byEmail.get(address) ?? null;
-        if (!userId && !TIMESHEET_SUBJECT.test(msg.envelope?.subject ?? "")) continue;
+        const subject = msg.envelope?.subject ?? "";
+        if (!userId && !TIMESHEET_SUBJECT.test(subject)) continue;
+        // Staff send petrol receipts and invoices from the same address.
+        if (/receipt|invoice|petrol|fuel/i.test(subject) && !TIMESHEET_SUBJECT.test(subject)) continue;
         for (const part of attachmentParts(msg.bodyStructure)) {
           const name = safeName(part.dispositionParameters?.filename ?? part.parameters?.name ?? "attachment");
           const ext = extOf(name);
           if (!MIME[ext]) continue;
           const key = `${msg.uid}-${part.part}`;
           if (got.has(key)) continue;
-          const dl = await client.download(String(msg.uid), part.part!, { uid: true });
+          if (Date.now() - started > SYNC_MS) {
+            more = true;
+            continue;
+          }
+          const dl = await client.download(String(msg.uid), part.part!, { uid: true, chunkSize: CHUNK });
           if (!("content" in dl) || !dl.content) continue;
           const chunks: Buffer[] = [];
           for await (const chunk of dl.content) chunks.push(Buffer.from(chunk));
@@ -193,7 +207,7 @@ export async function syncTimesheetFiles(weekEnding: string): Promise<number> {
               week_ending: weekEnding,
               user_id: userId,
               sender_email: own ? null : address,
-              sender_name: own ? msg.envelope?.subject ?? null : sender?.name ?? address,
+              sender_name: own ? subject || null : sender?.name ?? address,
               source_key: key,
               original_name: name,
               mime_type: MIME[ext],
@@ -212,7 +226,7 @@ export async function syncTimesheetFiles(weekEnding: string): Promise<number> {
   } finally {
     await client.logout().catch(() => undefined);
   }
-  return added;
+  return { added, more };
 }
 
 export type WeekFile = { id: string; userId: string | null; from: string; mime: string; name: string; url: string };
