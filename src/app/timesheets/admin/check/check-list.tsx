@@ -218,7 +218,8 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
   const [pending, start] = useTransition()
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(false)
-  const [showAll, setShowAll] = useState(false)
+  // auto = only the days that need a look. none = Hide days: nothing stays open.
+  const [view, setView] = useState<'auto' | 'all' | 'none'>('auto')
   // One day opened from its own Change button.
   const [changing, setChanging] = useState<string | null>(null)
   const [edits, setEdits] = useState<Record<string, DayEdit>>({})
@@ -302,10 +303,10 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
   // Only the days that need a look, unless they're all asked for.
   const listed = rows.filter((r) => {
     if (editing) return r.hub || r.sheet || r.date <= today
-    if (showAll) return r.hub || r.sheet || r.log.length > 0
-    // What the office changed or said stays in view.
-    if (r.log.length) return true
-    return !person.ticked && (noReason.includes(r) || offDays.includes(r) || (person.salary && r.missing) || issues.includes(r) || (mustAdd && toAdd.includes(r)))
+    if (changing === r.date) return true
+    if (view === 'none') return false
+    if (view === 'all') return r.hub || r.sheet || r.log.length > 0
+    return !person.ticked && (r.log.length > 0 || noReason.includes(r) || offDays.includes(r) || (person.salary && r.missing) || issues.includes(r) || (mustAdd && toAdd.includes(r)))
   })
 
   const status = person.ticked
@@ -345,6 +346,7 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
         {person.noClock && <span className="text-xs text-black/60">Doesn&apos;t clock in</span>}
         <span className="text-sm tabular-nums text-black/70">
           {hasSheet && <>Sheet {h(sheetTotal)} · </>}Hub {h(person.total)}
+          {rows.some((r) => r.removed) && <> · Set to 0: {rows.flatMap((r, i) => (r.removed ? [DAY[i]] : [])).join(', ')}</>}
           {offDays.length > 0 && <> · {[...new Set(offDays.map((r) => r.off!.label))].map((l) => `${l}: ${offDays.filter((r) => r.off!.label === l).map((r) => DAY[rows.indexOf(r)]).join(', ')}`).join(' · ')}</>}
         </span>
         <span className="ml-auto flex flex-wrap gap-3 text-sm">
@@ -366,9 +368,21 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
               )}
             </span>
           ))}
-          {!editing && rows.some((r) => r.hub || r.sheet || r.log.length > 0) && (
-            <button onClick={() => setShowAll(!showAll)} className="underline">
-              {showAll ? 'Hide days' : 'Show all days'}
+          {!editing && view !== 'all' && rows.some((r) => r.hub || r.sheet || r.log.length > 0) && (
+            <button onClick={() => setView('all')} className="underline">
+              Show all days
+            </button>
+          )}
+          {!editing && listed.length > 0 && (
+            <button
+              onClick={() => {
+                setView('none')
+                setChanging(null)
+                setEdits({})
+              }}
+              className="underline"
+            >
+              Hide days
             </button>
           )}
           <button
@@ -547,7 +561,7 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
           </table>
         </div>
       )}
-      {open && (
+      {open && listed.length > 0 && (
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <button
             onClick={() => run(() => saveDaysAction(person.id, week, changed.map((r) => ({ ...valueOf(r), keep: !isChanged(r) })), editing || mustAdd || person.ticked))}
