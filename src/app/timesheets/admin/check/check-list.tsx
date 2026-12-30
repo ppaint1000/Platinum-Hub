@@ -9,7 +9,7 @@ import { dayDifferences, isTime, sheetHours, type HubDay, type SheetDay } from '
 import type { WeekFile } from '@/lib/timesheets/timesheetPhotos'
 import type { ServerState } from '@/lib/timesheets/serverLink'
 import type { Change } from '@/lib/timesheets/checkChanges'
-import type { DayOff } from '@/lib/timesheets/dayOff'
+import { dayOffFromNote, type DayOff } from '@/lib/timesheets/dayOff'
 import { DayOffPicker } from './day-off-picker'
 import { answerServerAction, assignFileAction, dismissFileAction, putBackAction, getTimesheetsAction, saveDaysAction, saveReadingsAction, setCheckedAction, setDayOffAction, tickAllAction, type DayEdit } from './actions'
 import { SaveToFolder } from './save-to-folder'
@@ -32,7 +32,7 @@ export type CheckPerson = {
 type Site = { id: string; name: string }
 
 const DAY = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-const KIND = { added: 'Added', changed: 'Changed', removed: 'Removed', restored: 'Put back', comment: 'Comment' }
+const KIND = { added: 'Added', changed: 'Changed', removed: 'Set to 0', restored: 'Put back', comment: 'Comment' }
 type Day = CheckPerson['days'][number]
 const wrote = (d: Day) => !!d.sheet && isTime(d.sheet.start) && isTime(d.sheet.finish)
 // A working day with no hours: nothing in the Hub, and none on the sheet
@@ -199,6 +199,9 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(false)
   const [showAll, setShowAll] = useState(false)
+  // One day opened from its own buttons: to change its times, or set it to 0.
+  const [one, setOne] = useState<{ date: string; zero: boolean } | null>(null)
+  const [why, setWhy] = useState('')
   const [edits, setEdits] = useState<Record<string, DayEdit>>({})
 
   const rows = person.days.map((d) => ({ ...d, diffs: diffsOf(d), missing: isMissing(d, today) }))
@@ -227,7 +230,8 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
       keep: false,
     }
   }
-  const open = editing || mustAdd
+  const changing = one && !one.zero ? one.date : null
+  const open = editing || mustAdd || !!changing
   const valueOf = (r: (typeof rows)[number]) => edits[r.date] ?? startEdit(r)
   const isChanged = (r: (typeof rows)[number]) => {
     const v = valueOf(r)
@@ -236,7 +240,7 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
     return !r.hub || v.start !== r.hub.start || v.finish !== r.hub.finish || v.lunch !== r.hub.lunch
   }
   // Only days whose boxes are on screen can be saved.
-  const canEdit = (r: (typeof rows)[number]) => r.date <= today && (editing || (mustAdd && toAdd.includes(r)))
+  const canEdit = (r: (typeof rows)[number]) => r.date <= today && (editing || changing === r.date || (mustAdd && toAdd.includes(r)))
   const changed = open ? rows.filter((r) => canEdit(r) && (isChanged(r) || valueOf(r).comment.trim())) : []
   const needsJob = changed.some((r) => !r.hub && isChanged(r) && !valueOf(r).siteId)
   const set = (r: (typeof rows)[number], patch: Partial<DayEdit>) => setEdits({ ...edits, [r.date]: { ...valueOf(r), ...patch } })
@@ -261,6 +265,8 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
       else {
         setEditing(false)
         setEdits({})
+        setOne(null)
+        setWhy('')
       }
       router.refresh()
     })
@@ -351,6 +357,7 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
           <button
             onClick={() => {
               setEditing(!editing)
+              setOne(null)
               setEdits({})
               setError('')
             }}
@@ -396,6 +403,34 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
                     <td className="py-1.5 pr-3">
                       {r.hub ? `${r.hub.start}-${r.hub.finish || 'still on'}, ${r.hub.lunch} min` : '-'}
                       {r.hub && <span className="block text-xs text-black/60">{r.hub.sites}</span>}
+                      {r.hub && !editing && one?.date !== r.date && (
+                        <span className="mt-1 flex gap-2">
+                          <button
+                            onClick={() => {
+                              setOne({ date: r.date, zero: true })
+                              setWhy(dayOffFromNote(r.sheet?.note) ? r.sheet!.note! : '')
+                              setError('')
+                            }}
+                            disabled={pending}
+                            aria-label={`${person.name} ${day} set to 0`}
+                            className="rounded-md border border-red-700/40 bg-white px-2.5 py-1 text-xs font-semibold text-red-700"
+                          >
+                            Set to 0
+                          </button>
+                          <button
+                            onClick={() => {
+                              setOne({ date: r.date, zero: false })
+                              setEdits({ ...edits, [r.date]: startEdit(r) })
+                              setError('')
+                            }}
+                            disabled={pending}
+                            aria-label={`${person.name} ${day} change times`}
+                            className="rounded-md border border-black/25 bg-white px-2.5 py-1 text-xs font-semibold"
+                          >
+                            Change
+                          </button>
+                        </span>
+                      )}
                       {r.log.map((c, k) => (
                         <span key={c.id} className="mt-1 block max-w-72 text-xs text-sky-900">
                           {KIND[c.kind]} by {c.by.split(' ')[0]}
@@ -409,13 +444,37 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
                         </span>
                       ))}
                     </td>
-                    <td className="py-1.5 pr-3 text-right">{r.hub ? r.hub.hours : '-'}</td>
+                    <td className="py-1.5 pr-3 text-right">{r.hub ? r.hub.hours : r.removed ? 0 : '-'}</td>
                     <td className="py-1.5 pl-3">
+                      {one?.zero && one.date === r.date && r.hub && (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault()
+                            const note = why.trim()
+                            if (!note) return
+                            const leave = r.off ? null : dayOffFromNote(r.sheet?.note)
+                            run(async () => {
+                              const saved = await saveDaysAction(person.id, week, [{ ...startEdit(r), comment: note, remove: true }], person.ticked)
+                              // Their timesheet already says why they were off.
+                              return saved.error || !leave ? saved : setDayOffAction(person.id, week, r.date, leave, '')
+                            })
+                          }}
+                          className="mb-1.5 flex flex-wrap items-center gap-1.5"
+                        >
+                          <input type="text" value={why} maxLength={500} autoFocus onChange={(e) => setWhy(e.target.value)} placeholder="Note - e.g. Went home sick" aria-label={`${person.name} ${day} note`} className={`${input} min-w-48 flex-1`} />
+                          <button type="submit" disabled={pending || !why.trim()} className="rounded-md bg-red-700 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50">
+                            {pending ? 'Saving…' : `Set ${r.hub.hours} h to 0`}
+                          </button>
+                          <button type="button" onClick={() => setOne(null)} className="text-xs underline">
+                            Cancel
+                          </button>
+                        </form>
+                      )}
                       {canEdit(r) ? (
                         <div className="flex flex-wrap items-center gap-1.5">
                           {v.remove ? (
                             <span className="font-semibold text-red-800">
-                              Will be removed from the Hub{' '}
+                              Will be set to 0{' '}
                               <button onClick={() => set(r, { remove: false })} className="ml-1 text-xs font-normal text-black underline">
                                 Undo
                               </button>
@@ -445,7 +504,7 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
                           )}
                           {r.hub && (
                             <button onClick={() => set(r, { remove: true })} className="text-xs font-semibold text-red-700 underline">
-                              Remove these times
+                              Set to 0
                             </button>
                           )}
                             </>
@@ -490,12 +549,17 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
       {open && (
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <button
-            onClick={() => run(() => saveDaysAction(person.id, week, changed.map((r) => ({ ...valueOf(r), keep: !isChanged(r) }))))}
+            onClick={() => run(() => saveDaysAction(person.id, week, changed.map((r) => ({ ...valueOf(r), keep: !isChanged(r) })), editing || mustAdd || person.ticked))}
             disabled={pending || !changed.length || needsJob}
             className="rounded-md bg-black px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
           >
-            {pending ? 'Saving…' : `${changed.length && changed.every((r) => valueOf(r).remove) ? 'Remove' : changed.length && changed.every((r) => !r.hub) ? 'Add' : 'Save'} ${changed.length} day${changed.length === 1 ? '' : 's'} and tick`}
+            {pending ? 'Saving…' : `${changed.length && changed.every((r) => valueOf(r).remove) ? 'Set to 0:' : changed.length && changed.every((r) => !r.hub) ? 'Add' : 'Save'} ${changed.length} day${changed.length === 1 ? '' : 's'}${editing || mustAdd ? ' and tick' : ''}`}
           </button>
+          {changing && (
+            <button onClick={() => { setOne(null); setEdits({}) }} className="text-sm underline">
+              Cancel
+            </button>
+          )}
           {needsJob && <span className="text-sm text-amber-800">Choose the job for each new day.</span>}
         </div>
       )}

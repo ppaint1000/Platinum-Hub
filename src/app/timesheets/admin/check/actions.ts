@@ -121,7 +121,8 @@ export type DayEdit = { date: string; start: string; finish: string; lunch: numb
 
 // Save the days that were changed into the Hub, then tick the person. If a
 // day can't be saved the others still are, and the person isn't ticked.
-export async function saveDaysAction(userId: string, week: string, edits: DayEdit[]): Promise<Result> {
+// tickAfter false = one day changed on its own, with the rest still to check.
+export async function saveDaysAction(userId: string, week: string, edits: DayEdit[], tickAfter = true): Promise<Result> {
   const profile = await admin()
   if (!isSunday(week) || !edits.length || edits.some((e) => !inWeek(e.date, week))) return { error: 'Nothing to save.' }
   const supabase = await createClient()
@@ -134,7 +135,7 @@ export async function saveDaysAction(userId: string, week: string, edits: DayEdi
     // Remember which job that place of work means.
     else if (e.siteId) await db.from('timesheet_sheet_days').update({ site_id: e.siteId }).eq('user_id', userId).eq('day', e.date)
   }
-  if (!problems.length) {
+  if (!problems.length && tickAfter) {
     const error = await tick(userId, week, profile.id)
     if (error) problems.push(error)
   }
