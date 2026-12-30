@@ -150,8 +150,8 @@ export async function sendTimesheet(opts: {
       .filter(([, h]) => h > 0)
       .map(([date, h]) => ({ date, earningsRateID: opts.earningsRateId, numberOfUnits: h }))
       .sort((a, b) => a.date.localeCompare(b.date))
-    // Nobody's hours: a 0 h timesheet, or Xero could pay their usual week.
-    if (!lines.length) lines.push({ date: opts.start, earningsRateID: opts.earningsRateId, numberOfUnits: 0 })
+    // No hours: an empty (0 h) timesheet, or Xero could pay their usual week.
+    // Xero refuses a line with 0 on it, so it goes with no lines.
     const created = await payrollNz<{ timesheet: { timesheetID: string; totalHours: number } }>('/Timesheets', {
       method: 'POST',
       body: {
@@ -159,7 +159,7 @@ export async function sendTimesheet(opts: {
         employeeID: opts.employeeId,
         startDate: opts.start,
         endDate: opts.end,
-        timesheetLines: lines,
+        ...(lines.length ? { timesheetLines: lines } : {}),
       },
     })
 
@@ -199,7 +199,8 @@ export async function sendTimesheet(opts: {
       message: `${paidHours} h${opts.salary ? ' salary' : ''} sent as a draft${workedHoliday.length ? ' - WORKED ON A PUBLIC HOLIDAY, check the rate and day in lieu in Xero' : ''}${previous ? ' (replaced the earlier one)' : ''}${approved ? ` · ${approved} shift${approved === 1 ? '' : 's'} approved onto jobs` : ''}.`,
     }
   } catch (e) {
-    return { userId, name, ok: false, message: e instanceof Error ? e.message : 'Failed to send.' }
+    const why = e instanceof Error ? e.message : 'Failed to send.'
+    return { userId, name, ok: false, message: `Not sent - ${why}. If they have no hours, add a 0 h timesheet for them in Xero.` }
   }
 }
 
