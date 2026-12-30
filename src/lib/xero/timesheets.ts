@@ -204,6 +204,20 @@ export async function sendTimesheet(opts: {
   }
 }
 
+// What salaryWeek needs for someone: days on leave (Hub or Xero) and usual hours.
+export async function salaryInfo(userId: string, start: string, end: string, inXero: string[]) {
+  const { data: rate } = await createAdminClient()
+    .from('staff_hourly_rates')
+    .select('hours_per_week')
+    .eq('user_id', userId)
+    .lte('effective_from', nzTodayDateString())
+    .order('effective_from', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  const off = (await leaveFor([userId], start, end)).get(userId)?.statuses.map((s) => s.day) ?? []
+  return { leaveDays: [...off, ...inXero], hoursPerDay: Number(rate?.hours_per_week ?? 40) / 5 || 8 }
+}
+
 // Send a pay period for these people (the Send button, and the Monday
 // automatic send). Pay item: their own, else Salary for supervisors and
 // sales, else the usual one. With skipSent, anyone already sent for this
@@ -256,19 +270,7 @@ export async function sendPeriod(input: {
       results.push({ userId, name, ok: false, message: `Hours not sent - couldn't check Xero for leave first (${e instanceof Error ? e.message : 'no answer'}). Try again.` }, ...leave)
       continue
     }
-    let salary: { leaveDays: string[]; hoursPerDay: number } | null = null
-    if (SALARY_ROLES.includes(roleOf.get(userId) ?? '')) {
-      const { data: rate } = await db
-        .from('staff_hourly_rates')
-        .select('hours_per_week')
-        .eq('user_id', userId)
-        .lte('effective_from', nzTodayDateString())
-        .order('effective_from', { ascending: false })
-        .limit(1)
-        .maybeSingle()
-      const off = (await leaveFor([userId], input.start, input.end)).get(userId)?.statuses.map((s) => s.day) ?? []
-      salary = { leaveDays: [...off, ...inXero], hoursPerDay: Number(rate?.hours_per_week ?? 40) / 5 || 8 }
-    }
+    const salary = SALARY_ROLES.includes(roleOf.get(userId) ?? '') ? await salaryInfo(userId, input.start, input.end, inXero) : null
     const hours = await sendTimesheet({
         userId,
         name,

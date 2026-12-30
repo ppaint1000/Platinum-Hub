@@ -18,6 +18,7 @@ import {
   type XeroEmployee,
 } from '@/lib/xero/client'
 import { hoursForPeriod, paidHolidays, periodDates, publicHolidaysIn, salaryWeek, shiftPeriod } from '@/lib/xero/timesheets'
+import { timesheetStatuses } from '@/lib/xero/approve'
 import { canSendLeave, leaveFor, xeroLeaveDays } from '@/lib/xero/leave'
 import { XeroPayrollPanel, type PreviewRow } from './xero-panel'
 import { disconnectXeroAction } from './actions'
@@ -140,8 +141,9 @@ export default async function XeroPayrollPage({
     })
     const { data: pushes } = await db
       .from('xero_timesheet_pushes')
-      .select('user_id, hours, pushed_at')
+      .select('user_id, hours, pushed_at, xero_timesheet_id')
       .eq('period_start', period.start)
+    const statuses = await timesheetStatuses((pushes ?? []).filter((x) => x.xero_timesheet_id && onCalendar.some((s) => s.id === x.user_id)).map((x) => x.xero_timesheet_id as string))
     const leave = await leaveFor(onCalendar.map((s) => s.id), period.start, period.end).catch(() => new Map() as Awaited<ReturnType<typeof leaveFor>>)
     const inXero = await xeroLeaveDays(onCalendar.map((s) => ({ userId: s.id, employeeId: linkOf.get(s.id)! })), period.start, period.end).catch(() => null)
     const holidays = publicHolidaysIn(period.start, period.end)
@@ -166,7 +168,7 @@ export default async function XeroPayrollPage({
           salary: isSalary,
           salaryDays: isSalary ? salaryWeek(period.start, period.end, h.days, holidays, [...(leave.get(s.id)?.statuses ?? []).map((l) => l.day), ...(inXero?.get(s.id) ?? [])], 8) : {},
           leave: leave.get(s.id)?.statuses ?? [],
-          sent: p ? { hours: Number(p.hours), at: p.pushed_at as string } : null,
+          sent: p ? { hours: Number(p.hours), at: p.pushed_at as string, status: statuses.get(p.xero_timesheet_id as string) ?? null } : null,
         }
       })
     )
@@ -178,7 +180,7 @@ export default async function XeroPayrollPage({
         <div>
           <h1 className="text-2xl font-semibold">Xero payroll</h1>
           <p className="text-sm text-black/60">
-            Connected to <b>{conn.tenant_name}</b>. Hours go to Xero as draft timesheets - check and approve them in Xero before the pay run.
+            Connected to <b>{conn.tenant_name}</b>. Send the hours, check them, then approve them here. The pay run itself is done in Xero.
           </p>
         </div>
         <form action={disconnectXeroAction}>

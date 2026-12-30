@@ -4,7 +4,7 @@
 // go on, who's who in Xero, and sending the pay period.
 import { useMemo, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
-import { saveEmployeeLinksAction, sendTimesheetsAction, setEarningsRateAction } from './actions'
+import { approveTimesheetsAction, saveEmployeeLinksAction, sendTimesheetsAction, setEarningsRateAction, unapproveTimesheetAction } from './actions'
 import type { SendResult } from '@/lib/xero/timesheets'
 import { LEAVE_LABEL, type LeaveStatus } from '@/lib/xero/leavePlan'
 import { formatNZDay } from '@/lib/timesheets/formatNZ'
@@ -26,7 +26,8 @@ export type PreviewRow = {
   salary: boolean
   // Their usual days in a public holiday week, sent as salary.
   salaryDays: Record<string, number>
-  sent: { hours: number; at: string } | null
+  // status: Draft, Approved or Completed (paid) in Xero; null = couldn't read it.
+  sent: { hours: number; at: string; status: string | null } | null
 }
 
 type Props = {
@@ -123,10 +124,32 @@ export function XeroPayrollPanel(p: Props) {
     })
   }
 
+  const rowTotal = (r: PreviewRow) => (r.salary ? Object.values(r.salaryDays).reduce((s, n) => s + n, 0) : r.total)
+  // Ticked, sent, and not approved yet (or Xero couldn't say).
+  const toApprove = p.preview.filter((r) => chosen.has(r.userId) && r.sent && r.sent.status !== 'Approved' && r.sent.status !== 'Completed')
+  const [doing, setDoing] = useState<'send' | 'approve' | null>(null)
+  const act = (fn: () => Promise<{ error?: string; results?: SendResult[] }>) => {
+    setMessage('')
+    setResults(null)
+    setDoing('approve')
+    startTransition(async () => {
+      const r = await fn()
+      if (r.error) return setMessage(r.error)
+      setResults(r.results ?? [])
+      router.refresh()
+    })
+  }
+  function approve() {
+    const total = Math.round(toApprove.reduce((s, r) => s + rowTotal(r), 0) * 100) / 100
+    if (!p.period || !confirm(`Approve ${toApprove.length} timesheet${toApprove.length === 1 ? '' : 's'} (${total} h) in Xero, ready for the pay run?`)) return
+    act(() => approveTimesheetsAction(toApprove.map((r) => r.userId), p.period!.start))
+  }
+
   function send() {
     if (!p.calendarId || !p.period) return
     setMessage('')
     setResults(null)
+    setDoing('send')
     startTransition(async () => {
       if (rate !== (p.rateId ?? '')) {
         const r = await setEarningsRateAction(rate, p.rates.find((x) => x.id === rate)?.name ?? '')
@@ -280,9 +303,19 @@ export function XeroPayrollPanel(p: Props) {
                           )}
                         </td>
                       ))}
-                      <td className="px-2 py-2 text-right font-semibold tabular-nums">{r.salary ? Object.values(r.salaryDays).reduce((s, n) => s + n, 0) : r.total}</td>
+                      <td className="px-2 py-2 text-right font-semibold tabular-nums">{rowTotal(r)}</td>
                       <td className="py-2 pl-2 text-xs text-black/60">
                         {r.sent ? `Sent${r.salary ? '' : ` ${r.sent.hours} h`} ${formatNZDay(r.sent.at, { day: 'numeric', month: 'short' })}` : '—'}
+                        {r.sent?.status === 'Draft' && <span className="block font-semibold text-amber-700">Draft</span>}
+                        {r.sent?.status === 'Completed' && <span className="block font-semibold text-green-800">Paid ✓</span>}
+                        {r.sent?.status === 'Approved' && (
+                          <span className="block">
+                            <span className="font-semibold text-green-800">Approved ✓</span>{' '}
+                            <button disabled={pending} onClick={() => act(() => unapproveTimesheetAction(r.userId, p.period!.start))} className="underline" aria-label={`Undo approval for ${r.name}`}>
+                              Undo
+                            </button>
+                          </span>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -295,8 +328,17 @@ export function XeroPayrollPanel(p: Props) {
                 disabled={pending || chosen.size === 0 || !rate}
                 className="rounded-md bg-[#13B5EA] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
               >
-                {pending ? 'Sending…' : `Send ${chosen.size} ${chosen.size === 1 ? 'person' : 'people'} to Xero`}
+                {pending && doing === 'send' ? 'Sending…' : `Send ${chosen.size} ${chosen.size === 1 ? 'person' : 'people'} to Xero`}
               </button>
+              {p.preview.some((r) => r.sent) && (
+                <button
+                  onClick={approve}
+                  disabled={pending || toApprove.length === 0}
+                  className="rounded-md bg-green-700 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
+                >
+                  {pending && doing === 'approve' ? 'Working…' : toApprove.length ? `Approve ${toApprove.length} timesheet${toApprove.length === 1 ? '' : 's'}` : p.preview.some((r) => r.sent && r.sent.status !== 'Approved' && r.sent.status !== 'Completed') ? 'Approve - tick who' : 'All approved ✓'}
+                </button>
+              )}
               <span className="text-xs text-black/60">
                 {!rate ? 'Choose the pay item first. ' : ''}Sending again replaces the draft in Xero; approved ones are left alone.
               </span>

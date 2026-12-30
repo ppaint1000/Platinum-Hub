@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache'
 import { getCurrentProfile } from '@/lib/supabase/profile'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { disconnectXero } from '@/lib/xero/client'
+import { approveTimesheets, forgetTimesheetStatus, unapproveTimesheet } from '@/lib/xero/approve'
 import { sendPeriod, type SendResult } from '@/lib/xero/timesheets'
 
 async function admin() {
@@ -69,10 +70,26 @@ export async function sendTimesheetsAction(input: {
 }): Promise<{ error?: string; results?: SendResult[] }> {
   const profile = await admin()
   const r = await sendPeriod({ ...input, pushedBy: profile.id })
+  forgetTimesheetStatus()
   revalidatePath('/timesheets/admin/xero')
   // Shifts were approved onto jobs too.
   revalidatePath('/jobs', 'layout')
   return r
+}
+
+export async function approveTimesheetsAction(userIds: string[], start: string): Promise<{ error?: string; results?: SendResult[] }> {
+  await admin()
+  if (!userIds.length) return { error: 'Tick at least one person.' }
+  const results = await approveTimesheets(userIds, start)
+  revalidatePath('/timesheets/admin/xero')
+  return { results }
+}
+
+export async function unapproveTimesheetAction(userId: string, start: string): Promise<{ error?: string; results?: SendResult[] }> {
+  await admin()
+  const results = await unapproveTimesheet(userId, start)
+  revalidatePath('/timesheets/admin/xero')
+  return { results }
 }
 
 export async function disconnectXeroAction() {
