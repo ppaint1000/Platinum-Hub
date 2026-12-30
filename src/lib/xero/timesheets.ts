@@ -9,7 +9,7 @@ import { addDays, nzDateKey, nzTodayDateString } from '@/lib/timesheets/formatNZ
 import { currentContractors } from '@/lib/absences/contractors'
 import { publicHolidayOn } from '@/lib/absences/holidays'
 import { canSendLeave, leaveFor, sendLeave, xeroLeaveDays } from './leave'
-import { holidayRateId, payrollNz, SALARY_ROLES, salaryRateId, xeroEarningsRates, xeroEmployees } from './client'
+import { holidayRateId, payrollNz, SALARY_ROLES, salaryRateId, XERO_ADDS_HOLIDAYS, xeroEarningsRates, xeroEmployees } from './client'
 
 export type PeriodHours = {
   days: Record<string, number>
@@ -129,7 +129,6 @@ export async function sendTimesheet(opts: {
     const holidays = opts.holidays.filter((d) => !hours.days[d])
     const workedHoliday = opts.holidays.filter((d) => hours.days[d])
     if (holidays.length && !opts.holidayRateId) return { userId, name, ok: false, message: 'Choose the pay item for public holidays first - nothing sent.' }
-    if (hours.total <= 0 && !holidays.length) return { userId, name, ok: false, message: 'No hours in this pay period - nothing sent.' }
 
     const db = createAdminClient()
     const { data: previous } = await db
@@ -148,6 +147,12 @@ export async function sendTimesheet(opts: {
       } catch {
         // Deleted in Xero already - just send a new one.
       }
+    }
+    if (hours.total <= 0 && !holidays.length) {
+      if (!previous) return { userId, name, ok: false, message: 'No hours in this pay period - nothing sent.' }
+      // The earlier draft (just a public holiday, say) has been taken out.
+      await db.from('xero_timesheet_pushes').delete().eq('user_id', userId).eq('period_start', opts.start)
+      return { userId, name, ok: true, hours: 0, message: 'Earlier draft timesheet taken out of Xero - no hours to send.' }
     }
 
     const days = opts.salary && opts.holidays.length ? salaryWeek(opts.start, opts.end, hours.days, opts.holidays, opts.salary.leaveDays, opts.salary.hoursPerDay) : hours.days
@@ -237,8 +242,8 @@ export async function sendPeriod(input: {
   const alreadySent = new Set((sent ?? []).map((s) => s.user_id as string))
 
   const allowed = await canSendLeave()
-  const holidays = publicHolidaysIn(input.start, input.end)
   const holidayRate = holidayRateId(rates, conn.holiday_rate_id as string | null)
+  const holidays = holidayRate === XERO_ADDS_HOLIDAYS ? [] : publicHolidaysIn(input.start, input.end)
   const paid = holidays.length ? await paidHolidays((people ?? []).map((p) => p.id as string)) : new Set<string>()
   const results: SendResult[] = []
   for (const link of links ?? []) {

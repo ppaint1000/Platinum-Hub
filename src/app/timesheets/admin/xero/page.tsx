@@ -11,7 +11,9 @@ import {
   xeroConfigured,
   xeroEarningsRates,
   xeroEmployees,
-  holidayRateId, salaryRateId,
+  holidayRateId,
+  salaryRateId,
+  XERO_ADDS_HOLIDAYS,
   SALARY_ROLES,
   type XeroCalendar,
   type XeroEarningsRate,
@@ -144,7 +146,7 @@ export default async function XeroPayrollPage({
       .eq('period_start', period.start)
     const leave = await leaveFor(onCalendar.map((s) => s.id), period.start, period.end).catch(() => new Map() as Awaited<ReturnType<typeof leaveFor>>)
     const inXero = await xeroLeaveDays(onCalendar.map((s) => ({ userId: s.id, employeeId: linkOf.get(s.id)! })), period.start, period.end).catch(() => null)
-    const holidays = publicHolidaysIn(period.start, period.end)
+    const holidays = holidayRateId(rates, conn.holiday_rate_id) === XERO_ADDS_HOLIDAYS ? [] : publicHolidaysIn(period.start, period.end)
     const paid = holidays.length ? await paidHolidays(onCalendar.map((s) => s.id)) : new Set<string>()
     const pushedBy = new Map((pushes ?? []).map((p) => [p.user_id as string, p]))
     preview = await Promise.all(

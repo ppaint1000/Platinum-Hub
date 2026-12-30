@@ -46,7 +46,7 @@ type Props = {
 }
 
 // Hours or leave to go across.
-const toSend = (r: PreviewRow) => r.total > 0 || r.holidays.length > 0 || r.leave.some((l) => l.state === 'ready')
+const toSend = (r: PreviewRow) => r.total > 0 || r.holidays.length > 0 || !!r.sent || r.leave.some((l) => l.state === 'ready')
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z]/g, '')
 const words = (s: string) => s.toLowerCase().split(/[^a-z]+/).filter(Boolean)
 
@@ -177,6 +177,7 @@ export function XeroPayrollPanel(p: Props) {
             Public holidays not worked (8 h a day, all employees)
             <select value={holidayRate} onChange={(e) => setHolidayRate(e.target.value)} className={`${select} ${holidayRate ? '' : 'border-amber-400 bg-amber-50'}`}>
               <option value="">Choose…</option>
+              <option value="none">Don&apos;t send - Xero adds them itself</option>
               {p.rates.map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.name}
@@ -229,7 +230,7 @@ export function XeroPayrollPanel(p: Props) {
                         <input
                           type="checkbox"
                           checked={chosen.has(r.userId)}
-                          disabled={!toSend(r)}
+                          disabled={!toSend(r) && !r.sent}
                           onChange={(e) => {
                             const next = new Set(chosen)
                             if (e.target.checked) next.add(r.userId)
@@ -311,7 +312,7 @@ export function XeroPayrollPanel(p: Props) {
                       ))}
                       <td className="px-2 py-2 text-right font-semibold tabular-nums">{(r.salary && r.holidays.length ? Object.values(r.salaryDays).reduce((s, n) => s + n, 0) : r.total) + r.holidays.filter((d) => !r.days[d]).length * 8}</td>
                       <td className="py-2 pl-2 text-xs text-black/60">
-                        {r.sent ? `Sent ${r.sent.hours} h ${formatNZDay(r.sent.at, { day: 'numeric', month: 'short' })}` : '—'}
+                        {r.sent ? `Sent ${r.sent.hours} h${r.holidays.length ? ' + PH' : ''} ${formatNZDay(r.sent.at, { day: 'numeric', month: 'short' })}` : '—'}
                       </td>
                     </tr>
                   ))}
