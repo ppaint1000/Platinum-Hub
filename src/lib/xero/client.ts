@@ -120,6 +120,8 @@ export type XeroConnection = {
   expires_at: string
   earnings_rate_id: string | null
   earnings_rate_name: string | null
+  // The pay item public holidays go on.
+  holiday_rate_id?: string | null
   connected_at: string
 }
 
@@ -282,6 +284,14 @@ export async function xeroCalendars(): Promise<XeroCalendar[]> {
 // "Salary" pay item unless they've been given their own.
 export const SALARY_ROLES = ['supervisor', 'sales']
 export const salaryRateId = (rates: XeroEarningsRate[]) => rates.find((r) => r.name.trim().toLowerCase() === 'salary')?.earningsRateID ?? null
+
+// The pay item for a public holiday not worked: the one chosen on the Xero
+// payroll page, else Xero's own if there's only one it could be.
+export function holidayRateId(rates: XeroEarningsRate[], chosen?: string | null): string | null {
+  if (chosen && rates.some((r) => r.earningsRateID === chosen)) return chosen
+  const named = rates.filter((r) => /^(statutory|public) holidays?$/i.test(r.name.trim()))
+  return named.length === 1 ? named[0].earningsRateID : null
+}
 
 export async function xeroEarningsRates(): Promise<XeroEarningsRate[]> {
   const r = await payrollNz<{ earningsRates: XeroEarningsRate[] }>('/EarningsRates')

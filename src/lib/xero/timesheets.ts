@@ -5,9 +5,11 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getReportEntries } from '@/lib/timesheets/reports'
 import { applyPayRounding } from '@/lib/timesheets/payroll'
-import { addDays, nzDateKey } from '@/lib/timesheets/formatNZ'
+import { addDays, nzDateKey, nzTodayDateString } from '@/lib/timesheets/formatNZ'
+import { currentContractors } from '@/lib/absences/contractors'
+import { publicHolidayOn } from '@/lib/absences/holidays'
 import { canSendLeave, sendLeave } from './leave'
-import { payrollNz, SALARY_ROLES, salaryRateId, xeroEarningsRates, xeroEmployees } from './client'
+import { holidayRateId, payrollNz, SALARY_ROLES, salaryRateId, xeroEarningsRates, xeroEmployees } from './client'
 
 export type PeriodHours = {
   days: Record<string, number>
@@ -64,6 +66,22 @@ export async function hoursForPeriod(userId: string, start: string, end: string)
   }
 }
 
+// A public holiday not worked is paid as this many hours.
+export const HOLIDAY_HOURS = 8
+
+// Weekday public holidays in the period.
+export const publicHolidaysIn = (start: string, end: string) =>
+  periodDates(start, end).filter((d) => {
+    const dow = new Date(`${d}T00:00:00Z`).getUTCDay()
+    return dow !== 0 && dow !== 6 && !!publicHolidayOn(d)
+  })
+
+// Contractors aren't paid public holidays, and a salary already covers them.
+export async function paidHolidays(people: { id: string; role: string }[]): Promise<Set<string>> {
+  const contractors = await currentContractors(createAdminClient(), nzTodayDateString())
+  return new Set(people.filter((p) => !contractors.has(p.id) && !SALARY_ROLES.includes(p.role)).map((p) => p.id))
+}
+
 export type SendResult = { userId: string; name: string; ok: boolean; message: string; hours?: number; leave?: boolean }
 
 // Send (or re-send) one person's timesheet. A draft already sent for the
@@ -77,11 +95,17 @@ export async function sendTimesheet(opts: {
   start: string
   end: string
   pushedBy: string
+  // Public holidays to pay, and the pay item they go on.
+  holidays: string[]
+  holidayRateId: string | null
 }): Promise<SendResult> {
   const { userId, name } = opts
   try {
     const hours = await hoursForPeriod(userId, opts.start, opts.end)
-    if (hours.total <= 0) return { userId, name, ok: false, message: 'No hours in this pay period - nothing sent.' }
+    const holidays = opts.holidays.filter((d) => !hours.days[d])
+    const workedHoliday = opts.holidays.filter((d) => hours.days[d])
+    if (holidays.length && !opts.holidayRateId) return { userId, name, ok: false, message: 'Choose the pay item for public holidays first - nothing sent.' }
+    if (hours.total <= 0 && !holidays.length) return { userId, name, ok: false, message: 'No hours in this pay period - nothing sent.' }
 
     const db = createAdminClient()
     const { data: previous } = await db
@@ -104,8 +128,9 @@ export async function sendTimesheet(opts: {
 
     const lines = Object.entries(hours.days)
       .filter(([, h]) => h > 0)
-      .sort(([a], [b]) => a.localeCompare(b))
       .map(([date, h]) => ({ date, earningsRateID: opts.earningsRateId, numberOfUnits: h }))
+      .concat(holidays.map((date) => ({ date, earningsRateID: opts.holidayRateId!, numberOfUnits: HOLIDAY_HOURS })))
+      .sort((a, b) => a.date.localeCompare(b.date))
     const created = await payrollNz<{ timesheet: { timesheetID: string; totalHours: number } }>('/Timesheets', {
       method: 'POST',
       body: {
@@ -150,7 +175,7 @@ export async function sendTimesheet(opts: {
       name,
       ok: true,
       hours: hours.total,
-      message: `${hours.total} h sent as a draft${previous ? ' (replaced the earlier one)' : ''}${approved ? ` · ${approved} shift${approved === 1 ? '' : 's'} approved onto jobs` : ''}.`,
+      message: `${hours.total} h${holidays.length ? ` + ${holidays.length * HOLIDAY_HOURS} h public holiday` : ''} sent as a draft${workedHoliday.length ? ' - WORKED ON A PUBLIC HOLIDAY, check the rate and day in lieu in Xero' : ''}${previous ? ' (replaced the earlier one)' : ''}${approved ? ` · ${approved} shift${approved === 1 ? '' : 's'} approved onto jobs` : ''}.`,
     }
   } catch (e) {
     return { userId, name, ok: false, message: e instanceof Error ? e.message : 'Failed to send.' }
@@ -171,7 +196,7 @@ export async function sendPeriod(input: {
 }): Promise<{ error?: string; results?: SendResult[] }> {
   const db = createAdminClient()
   const [{ data: conn }, { data: links }, { data: people }, employees, rates, { data: sent }] = await Promise.all([
-    db.from('xero_connection').select('earnings_rate_id').eq('id', 1).maybeSingle(),
+    db.from('xero_connection').select('*').eq('id', 1).maybeSingle(),
     db.from('xero_employee_links').select('user_id, xero_employee_id, earnings_rate_id').in('user_id', input.userIds),
     db.from('profiles').select('id, full_name, role').in('id', input.userIds),
     xeroEmployees(),
@@ -186,6 +211,9 @@ export async function sendPeriod(input: {
   const alreadySent = new Set((sent ?? []).map((s) => s.user_id as string))
 
   const allowed = await canSendLeave()
+  const holidays = publicHolidaysIn(input.start, input.end)
+  const holidayRate = holidayRateId(rates, conn.holiday_rate_id as string | null)
+  const paid = holidays.length ? await paidHolidays((people ?? []).map((p) => ({ id: p.id as string, role: p.role as string }))) : new Set<string>()
   const results: SendResult[] = []
   for (const link of links ?? []) {
     const userId = link.user_id as string
@@ -213,6 +241,8 @@ export async function sendPeriod(input: {
         start: input.start,
         end: input.end,
         pushedBy: input.pushedBy,
+        holidays: paid.has(userId) ? holidays : [],
+        holidayRateId: holidayRate,
       })
     if (!(leave.length && /^No hours/.test(hours.message))) results.push(hours)
     results.push(...leave)

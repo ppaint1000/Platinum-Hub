@@ -11,13 +11,13 @@ import {
   xeroConfigured,
   xeroEarningsRates,
   xeroEmployees,
-  salaryRateId,
+  holidayRateId, salaryRateId,
   SALARY_ROLES,
   type XeroCalendar,
   type XeroEarningsRate,
   type XeroEmployee,
 } from '@/lib/xero/client'
-import { hoursForPeriod, periodDates, shiftPeriod } from '@/lib/xero/timesheets'
+import { hoursForPeriod, paidHolidays, periodDates, publicHolidaysIn, shiftPeriod } from '@/lib/xero/timesheets'
 import { canSendLeave, leaveFor } from '@/lib/xero/leave'
 import { XeroPayrollPanel, type PreviewRow } from './xero-panel'
 import { disconnectXeroAction } from './actions'
@@ -143,6 +143,8 @@ export default async function XeroPayrollPage({
       .select('user_id, hours, pushed_at')
       .eq('period_start', period.start)
     const leave = await leaveFor(onCalendar.map((s) => s.id), period.start, period.end).catch(() => new Map() as Awaited<ReturnType<typeof leaveFor>>)
+    const holidays = publicHolidaysIn(period.start, period.end)
+    const paid = holidays.length ? await paidHolidays((people ?? []).filter((x) => onCalendar.some((s) => s.id === x.id)).map((x) => ({ id: x.id as string, role: x.role as string }))) : new Set<string>()
     const pushedBy = new Map((pushes ?? []).map((p) => [p.user_id as string, p]))
     preview = await Promise.all(
       onCalendar.map(async (s) => {
@@ -156,6 +158,7 @@ export default async function XeroPayrollPage({
           needsCheck: h.needsCheck,
           noLunch: h.noLunch,
           openShifts: h.openShifts,
+          holidays: paid.has(s.id) ? holidays : [],
           leave: leave.get(s.id)?.statuses ?? [],
           sent: p ? { hours: Number(p.hours), at: p.pushed_at as string } : null,
         }
@@ -227,6 +230,7 @@ export default async function XeroPayrollPage({
             employees={employees.map((e) => ({ id: e.employeeID, name: `${e.firstName} ${e.lastName}`.trim(), calendarId: e.payrollCalendarID }))}
             rates={rates.map((r) => ({ id: r.earningsRateID, name: r.name, type: r.earningsType }))}
             rateId={conn.earnings_rate_id}
+            holidayRateId={holidayRateId(rates, conn.holiday_rate_id)}
             calendarId={calendar?.payrollCalendarID ?? null}
             period={period}
             dates={period ? periodDates(period.start, period.end) : []}
