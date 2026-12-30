@@ -162,11 +162,38 @@ export function XeroPayrollPanel(p: Props) {
     })
   }
 
+  // Shown above the page's first box and again under the table.
+  const approveButton = p.preview.some((r) => r.sent) && (
+    <button
+      onClick={approve}
+      disabled={pending || toApprove.length === 0}
+      className="rounded-md bg-green-700 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
+    >
+      {pending && doing === 'approve' ? 'Working…' : toApprove.length ? `Approve ${toApprove.length} timesheet${toApprove.length === 1 ? '' : 's'}` : p.preview.some((r) => r.sent && r.sent.status !== 'Approved' && r.sent.status !== 'Completed') ? 'Approve - tick who' : 'All approved ✓'}
+    </button>
+  )
+  const resultList = results && (
+    <ul className="mt-4 w-full space-y-1 text-sm">
+      {results.map((r, i) => (
+        <li key={i} className={r.ok ? 'text-green-800' : 'text-red-700'}>
+          {r.ok ? '✓' : '✕'} {r.name}: {r.message}
+        </li>
+      ))}
+    </ul>
+  )
   const unlinked = p.staff.filter((s) => !p.links[s.id])
 
   return (
     <div className="space-y-6">
       {message && <p className="rounded-md bg-black/5 px-4 py-2 text-sm font-medium">{message}</p>}
+
+      {approveButton && (
+        <section className={`${box} flex flex-wrap items-center gap-3`}>
+          {approveButton}
+          <span className="text-sm text-black/60">Check the hours below first. Untick anyone who isn&apos;t ready.</span>
+          {resultList}
+        </section>
+      )}
 
       <section className={box}>
         <h2 className="mb-1 font-semibold">Pay item for hours</h2>
@@ -330,30 +357,14 @@ export function XeroPayrollPanel(p: Props) {
               >
                 {pending && doing === 'send' ? 'Sending…' : `Send ${chosen.size} ${chosen.size === 1 ? 'person' : 'people'} to Xero`}
               </button>
-              {p.preview.some((r) => r.sent) && (
-                <button
-                  onClick={approve}
-                  disabled={pending || toApprove.length === 0}
-                  className="rounded-md bg-green-700 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
-                >
-                  {pending && doing === 'approve' ? 'Working…' : toApprove.length ? `Approve ${toApprove.length} timesheet${toApprove.length === 1 ? '' : 's'}` : p.preview.some((r) => r.sent && r.sent.status !== 'Approved' && r.sent.status !== 'Completed') ? 'Approve - tick who' : 'All approved ✓'}
-                </button>
-              )}
+              {approveButton}
               <span className="text-xs text-black/60">
                 {!rate ? 'Choose the pay item first. ' : ''}Sending again replaces the draft in Xero; approved ones are left alone.
               </span>
             </div>
           </>
         )}
-        {results && (
-          <ul className="mt-4 space-y-1 text-sm">
-            {results.map((r, i) => (
-              <li key={i} className={r.ok ? 'text-green-800' : 'text-red-700'}>
-                {r.ok ? '✓' : '✕'} {r.name}: {r.message}
-              </li>
-            ))}
-          </ul>
-        )}
+        {resultList}
       </section>
 
       <section className={box}>
