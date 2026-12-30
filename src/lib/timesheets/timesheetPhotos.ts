@@ -147,11 +147,12 @@ export async function syncTimesheetFiles(weekEnding: string): Promise<{ added: n
   const db = createAdminClient();
   const [{ data: staff }, { data: have, error: haveError }, { data: known }] = await Promise.all([
     db.from("profiles").select("id, email").is("deleted_at", null).returns<{ id: string; email: string | null }[]>(),
-    db.from("timesheet_files").select("source_key").eq("week_ending", weekEnding),
+    db.from("timesheet_files").select("source_key, sender_email, original_name").eq("week_ending", weekEnding),
     db.from("timesheet_files").select("sender_email, user_id").not("sender_email", "is", null).not("user_id", "is", null).order("created_at"),
   ]);
   if (haveError) throw new Error(haveError.message);
   const got = new Set((have ?? []).map((h) => h.source_key as string));
+  const names = new Set((have ?? []).map((h) => `${h.sender_email}|${h.original_name}`));
   // Login emails, plus any other address already matched to someone here.
   const byEmail = new Map<string, string>();
   for (const k of known ?? []) byEmail.set(k.sender_email as string, k.user_id as string);
@@ -195,6 +196,8 @@ export async function syncTimesheetFiles(weekEnding: string): Promise<{ added: n
           if (!MIME[ext]) continue;
           const key = `${msg.uid}-${part.part}`;
           if (got.has(key)) continue;
+          // A reply that carries their earlier photo along with it.
+          if (/^re:/i.test(subject) && names.has(`${address}|${name}`)) continue;
           if (Date.now() - started > SYNC_MS) {
             more = true;
             continue;
@@ -221,6 +224,7 @@ export async function syncTimesheetFiles(weekEnding: string): Promise<{ added: n
           );
           if (error) throw new Error(error.message);
           got.add(key);
+          names.add(`${address}|${name}`);
           added++;
         }
       }
@@ -317,7 +321,7 @@ export async function weekFiles(weekEnding: string, nameOf: Map<string, string>)
       if (other) {
         return { id: f.id as string, userId: null, from: "", mime: MIME.pdf, name: f.original_name as string, url: urlOf.get(f.path as string) ?? "", other };
       }
-      const person = safeName((f.user_id && nameOf.get(f.user_id as string)) || `Unknown (${f.sender_name ?? "no name"})`);
+      const person = safeName((f.user_id && nameOf.get(f.user_id as string)?.replace(/\s+/g, " ")) || `Unknown (${f.sender_name ?? "no name"})`);
       const k = (count.get(person) ?? 0) + 1;
       count.set(person, k);
       return {
