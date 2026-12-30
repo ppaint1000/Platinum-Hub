@@ -8,7 +8,7 @@ import { applyPayRounding } from '@/lib/timesheets/payroll'
 import { addDays, nzDateKey, nzTodayDateString } from '@/lib/timesheets/formatNZ'
 import { currentContractors } from '@/lib/absences/contractors'
 import { publicHolidayOn } from '@/lib/absences/holidays'
-import { canSendLeave, leaveFor, sendLeave } from './leave'
+import { canSendLeave, leaveFor, sendLeave, xeroLeaveDays } from './leave'
 import { holidayRateId, payrollNz, SALARY_ROLES, salaryRateId, xeroEarningsRates, xeroEmployees } from './client'
 
 export type PeriodHours = {
@@ -96,6 +96,8 @@ export function salaryWeek(start: string, end: string, worked: Record<string, nu
   return out
 }
 
+const shortDay = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-NZ', { weekday: 'short', timeZone: 'UTC' })
+
 export type SendResult = { userId: string; name: string; ok: boolean; message: string; hours?: number; leave?: boolean }
 
 // Send (or re-send) one person's timesheet. A draft already sent for the
@@ -114,10 +116,16 @@ export async function sendTimesheet(opts: {
   holidayRateId: string | null
   // On salary: their leave days and usual hours a day (see salaryWeek).
   salary: { leaveDays: string[]; hoursPerDay: number } | null
+  // Days Xero already has leave on.
+  inXero: string[]
 }): Promise<SendResult> {
   const { userId, name } = opts
   try {
     const hours = await hoursForPeriod(userId, opts.start, opts.end)
+    // Leave in Xero and hours in the Hub on one day would be paid twice.
+    const clash = opts.inXero.filter((d) => hours.days[d])
+    if (clash.length)
+      return { userId, name, ok: false, message: `Nothing sent - Xero already has leave on ${clash.map(shortDay).join(', ')}, but the Hub has hours that day. Take out whichever is wrong, then send again.` }
     const holidays = opts.holidays.filter((d) => !hours.days[d])
     const workedHoliday = opts.holidays.filter((d) => hours.days[d])
     if (holidays.length && !opts.holidayRateId) return { userId, name, ok: false, message: 'Choose the pay item for public holidays first - nothing sent.' }
@@ -246,6 +254,14 @@ export async function sendPeriod(input: {
       results.push(...leave)
       continue
     }
+    // Read after the leave has gone, so it's what Xero has now.
+    let inXero: string[]
+    try {
+      inXero = (await xeroLeaveDays([{ userId, employeeId: link.xero_employee_id as string }], input.start, input.end, true)).get(userId) ?? []
+    } catch (e) {
+      results.push({ userId, name, ok: false, message: `Hours not sent - couldn't check Xero for leave first (${e instanceof Error ? e.message : 'no answer'}). Try again.` }, ...leave)
+      continue
+    }
     let salary: { leaveDays: string[]; hoursPerDay: number } | null = null
     if (paid.has(userId) && SALARY_ROLES.includes(roleOf.get(userId) ?? '')) {
       const { data: rate } = await db
@@ -257,7 +273,7 @@ export async function sendPeriod(input: {
         .limit(1)
         .maybeSingle()
       const off = (await leaveFor([userId], input.start, input.end)).get(userId)?.statuses.map((s) => s.day) ?? []
-      salary = { leaveDays: off, hoursPerDay: Number(rate?.hours_per_week ?? 40) / 5 || 8 }
+      salary = { leaveDays: [...off, ...inXero], hoursPerDay: Number(rate?.hours_per_week ?? 40) / 5 || 8 }
     }
     const hours = await sendTimesheet({
         userId,
@@ -274,6 +290,7 @@ export async function sendPeriod(input: {
         holidays: paid.has(userId) ? holidays : [],
         holidayRateId: holidayRate,
         salary,
+        inXero,
       })
     if (!(leave.length && /^No hours/.test(hours.message))) results.push(hours)
     results.push(...leave)

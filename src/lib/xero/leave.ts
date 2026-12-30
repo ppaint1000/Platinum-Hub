@@ -7,7 +7,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { ABSENCE_LABEL, type AbsenceType } from '@/lib/absences/types'
 import { publicHolidayOn } from '@/lib/absences/holidays'
 import { dayOffOf } from '@/lib/timesheets/dayOff'
-import { nzTodayDateString } from '@/lib/timesheets/formatNZ'
+import { addDays, nzTodayDateString } from '@/lib/timesheets/formatNZ'
 import { getXeroConnection, payrollNz } from './client'
 import { LEAVE_LABEL, planLeave, type LeaveKind, type LeaveStatus, type XeroBalance, type XeroLeave, type XeroLeaveType } from './leavePlan'
 import { hoursForPeriod, type SendResult } from './timesheets'
@@ -89,6 +89,31 @@ export async function leaveFor(userIds: string[], start: string, end: string, fr
       }
     })
   )
+  return out
+}
+
+const readLeave = async (employeeId: string) => (await payrollNz<{ leave: XeroLeave[] }>(`/Employees/${employeeId}/Leave`)).leave ?? []
+const cachedLeave = unstable_cache(readLeave, ['xero-leave-only'], { revalidate: 300, tags: [TAG] })
+
+// Working days in the period each person already has any leave on in Xero -
+// however it got there. Hours sent for the same day would pay it twice.
+export async function xeroLeaveDays(people: { userId: string; employeeId: string }[], start: string, end: string, fresh = false): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>()
+  // Four at a time: Xero allows five requests at once.
+  for (let i = 0; i < people.length; i += 4) {
+    await Promise.all(
+      people.slice(i, i + 4).map(async (p) => {
+        const leave = await (fresh ? readLeave(p.employeeId) : cachedLeave(p.employeeId))
+        const days: string[] = []
+        for (let d = start; d <= end; d = addDays(d, 1)) {
+          const dow = new Date(`${d}T00:00:00Z`).getUTCDay()
+          if (dow === 0 || dow === 6 || publicHolidayOn(d)) continue
+          if (leave.some((l) => l.startDate.slice(0, 10) <= d && d <= l.endDate.slice(0, 10))) days.push(d)
+        }
+        if (days.length) out.set(p.userId, days)
+      })
+    )
+  }
   return out
 }
 

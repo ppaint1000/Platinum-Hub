@@ -18,7 +18,7 @@ import {
   type XeroEmployee,
 } from '@/lib/xero/client'
 import { hoursForPeriod, paidHolidays, periodDates, publicHolidaysIn, salaryWeek, shiftPeriod } from '@/lib/xero/timesheets'
-import { canSendLeave, leaveFor } from '@/lib/xero/leave'
+import { canSendLeave, leaveFor, xeroLeaveDays } from '@/lib/xero/leave'
 import { XeroPayrollPanel, type PreviewRow } from './xero-panel'
 import { disconnectXeroAction } from './actions'
 
@@ -143,6 +143,7 @@ export default async function XeroPayrollPage({
       .select('user_id, hours, pushed_at')
       .eq('period_start', period.start)
     const leave = await leaveFor(onCalendar.map((s) => s.id), period.start, period.end).catch(() => new Map() as Awaited<ReturnType<typeof leaveFor>>)
+    const inXero = await xeroLeaveDays(onCalendar.map((s) => ({ userId: s.id, employeeId: linkOf.get(s.id)! })), period.start, period.end).catch(() => null)
     const holidays = publicHolidaysIn(period.start, period.end)
     const paid = holidays.length ? await paidHolidays(onCalendar.map((s) => s.id)) : new Set<string>()
     const pushedBy = new Map((pushes ?? []).map((p) => [p.user_id as string, p]))
@@ -159,9 +160,11 @@ export default async function XeroPayrollPage({
           needsCheck: h.needsCheck,
           noLunch: h.noLunch,
           openShifts: h.openShifts,
+          clash: (inXero?.get(s.id) ?? []).filter((d) => h.days[d]),
+          leaveUnread: !inXero,
           holidays: paid.has(s.id) ? holidays : [],
           salary: isSalary,
-          salaryDays: isSalary && paid.has(s.id) && holidays.length ? salaryWeek(period.start, period.end, h.days, holidays, (leave.get(s.id)?.statuses ?? []).map((l) => l.day), 8) : {},
+          salaryDays: isSalary && paid.has(s.id) && holidays.length ? salaryWeek(period.start, period.end, h.days, holidays, [...(leave.get(s.id)?.statuses ?? []).map((l) => l.day), ...(inXero?.get(s.id) ?? [])], 8) : {},
           leave: leave.get(s.id)?.statuses ?? [],
           sent: p ? { hours: Number(p.hours), at: p.pushed_at as string } : null,
         }

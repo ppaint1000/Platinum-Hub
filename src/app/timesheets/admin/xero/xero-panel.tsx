@@ -20,6 +20,9 @@ export type PreviewRow = {
   leave: LeaveStatus[]
   // Public holidays they're paid for (8 h each) unless they worked them.
   holidays: string[]
+  // Days with hours here and leave in Xero - would be paid twice.
+  clash: string[]
+  leaveUnread: boolean
   salary: boolean
   // Their usual days in a public holiday week, sent as salary.
   salaryDays: Record<string, number>
@@ -199,6 +202,7 @@ export function XeroPayrollPanel(p: Props) {
         <p className="mb-3 text-sm text-black/60">
           Payable hours per day, rounded the same as the Timesheet Report with lunch breaks taken off. Unfinished shifts aren&apos;t counted. Leave from Timesheet Check goes too, if they have enough left.
         </p>
+        {p.preview.some((r) => r.leaveUnread) && <p className="mb-3 text-sm text-amber-800">Couldn&apos;t read the leave in Xero just now. It&apos;s checked again when you send.</p>}
         {p.preview.length === 0 ? (
           <p className="text-sm text-black/60">Nobody matched to an employee on this pay calendar yet - save the matches below.</p>
         ) : (
@@ -247,6 +251,9 @@ export function XeroPayrollPanel(p: Props) {
                           >
                             No lunch break on {r.noLunch.length} day(s) - see them ↗
                           </a>
+                        )}
+                        {r.clash.length > 0 && (
+                          <span className="block text-xs font-semibold text-red-700">Xero already has leave on {r.clash.map(dayLabel).join(', ')} but there are hours here - won&apos;t send until one is taken out</span>
                         )}
                         {r.salary && r.holidays.length > 0 && <span className="block text-xs text-black/60">Salary - usual days go as salary, the holiday on its own line</span>}
                         {r.holidays.some((d) => r.days[d]) && (
