@@ -6,6 +6,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { getReportEntries } from '@/lib/timesheets/reports'
 import { applyPayRounding } from '@/lib/timesheets/payroll'
 import { addDays, nzDateKey } from '@/lib/timesheets/formatNZ'
+import { canSendLeave, sendLeave } from './leave'
 import { payrollNz, SALARY_ROLES, salaryRateId, xeroEarningsRates, xeroEmployees } from './client'
 
 export type PeriodHours = {
@@ -63,7 +64,7 @@ export async function hoursForPeriod(userId: string, start: string, end: string)
   }
 }
 
-export type SendResult = { userId: string; name: string; ok: boolean; message: string; hours?: number }
+export type SendResult = { userId: string; name: string; ok: boolean; message: string; hours?: number; leave?: boolean }
 
 // Send (or re-send) one person's timesheet. A draft already sent for the
 // same period is replaced; one already approved in Xero is left alone.
@@ -184,6 +185,7 @@ export async function sendPeriod(input: {
   const calendarOf = new Map(employees.map((e) => [e.employeeID, e.payrollCalendarID]))
   const alreadySent = new Set((sent ?? []).map((s) => s.user_id as string))
 
+  const allowed = await canSendLeave()
   const results: SendResult[] = []
   for (const link of links ?? []) {
     const userId = link.user_id as string
@@ -192,8 +194,13 @@ export async function sendPeriod(input: {
       results.push({ userId, name, ok: false, message: 'Not on this pay calendar in Xero - skipped.' })
       continue
     }
-    if (input.skipSent && alreadySent.has(userId)) continue
-    results.push(
+    // Leave goes as well as the hours - or on its own, for a week off.
+    const leave = await sendLeave({ userId, name, employeeId: link.xero_employee_id as string, start: input.start, end: input.end, pushedBy: input.pushedBy, allowed })
+    if (input.skipSent && alreadySent.has(userId)) {
+      results.push(...leave)
+      continue
+    }
+    const hours =
       await sendTimesheet({
         userId,
         name,
@@ -207,7 +214,8 @@ export async function sendPeriod(input: {
         end: input.end,
         pushedBy: input.pushedBy,
       })
-    )
+    if (!(leave.length && /^No hours/.test(hours.message))) results.push(hours)
+    results.push(...leave)
   }
   return { results }
 }

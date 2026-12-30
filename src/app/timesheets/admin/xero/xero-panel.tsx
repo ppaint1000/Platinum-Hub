@@ -6,6 +6,7 @@ import { useMemo, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { saveEmployeeLinksAction, sendTimesheetsAction, setEarningsRateAction } from './actions'
 import type { SendResult } from '@/lib/xero/timesheets'
+import { LEAVE_LABEL, type LeaveStatus } from '@/lib/xero/leavePlan'
 import { formatNZDay } from '@/lib/timesheets/formatNZ'
 
 export type PreviewRow = {
@@ -16,6 +17,7 @@ export type PreviewRow = {
   needsCheck: string[]
   noLunch: string[]
   openShifts: number
+  leave: LeaveStatus[]
   sent: { hours: number; at: string } | null
 }
 
@@ -34,6 +36,8 @@ type Props = {
   preview: PreviewRow[]
 }
 
+// Hours or leave to go across.
+const toSend = (r: PreviewRow) => r.total > 0 || r.leave.some((l) => l.state === 'ready')
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z]/g, '')
 const words = (s: string) => s.toLowerCase().split(/[^a-z]+/).filter(Boolean)
 
@@ -102,7 +106,7 @@ export function XeroPayrollPanel(p: Props) {
   // Ordinary hours is the usual pay item.
   const defaultRate = p.rateId ?? p.rates.find((r) => /ordinary/i.test(r.name) || r.type === 'OrdinaryEarnings')?.id ?? ''
   const [rate, setRate] = useState(defaultRate)
-  const [chosen, setChosen] = useState<Set<string>>(() => new Set(p.preview.filter((r) => r.total > 0).map((r) => r.userId)))
+  const [chosen, setChosen] = useState<Set<string>>(() => new Set(p.preview.filter(toSend).map((r) => r.userId)))
 
   const run = (fn: () => Promise<{ error?: string }>, ok: string) => {
     setMessage('')
@@ -162,7 +166,7 @@ export function XeroPayrollPanel(p: Props) {
       <section className={box}>
         <h2 className="mb-1 font-semibold">Hours for this pay period</h2>
         <p className="mb-3 text-sm text-black/60">
-          Payable hours per day, rounded the same as the Timesheet Report with lunch breaks taken off. Unfinished shifts aren&apos;t counted.
+          Payable hours per day, rounded the same as the Timesheet Report with lunch breaks taken off. Unfinished shifts aren&apos;t counted. Leave from Timesheet Check goes too, if they have enough left.
         </p>
         {p.preview.length === 0 ? (
           <p className="text-sm text-black/60">Nobody matched to an employee on this pay calendar yet - save the matches below.</p>
@@ -190,7 +194,7 @@ export function XeroPayrollPanel(p: Props) {
                         <input
                           type="checkbox"
                           checked={chosen.has(r.userId)}
-                          disabled={r.total <= 0}
+                          disabled={!toSend(r)}
                           onChange={(e) => {
                             const next = new Set(chosen)
                             if (e.target.checked) next.add(r.userId)
@@ -213,6 +217,13 @@ export function XeroPayrollPanel(p: Props) {
                             No lunch break on {r.noLunch.length} day(s) - see them ↗
                           </a>
                         )}
+                        {r.leave
+                          .filter((l) => l.state === 'short' || l.state === 'problem')
+                          .map((l) => (
+                            <span key={l.day} className="block text-xs font-semibold text-red-700">
+                              {dayLabel(l.day)}: {l.message}
+                            </span>
+                          ))}
                         {r.needsCheck.length > 0 && p.period && (
                           <a
                             href={reportLink(r.userId, p.period.start, p.period.end)}
@@ -236,6 +247,15 @@ export function XeroPayrollPanel(p: Props) {
                             </a>
                           ) : r.days[d] ? (
                             r.days[d]
+                          ) : r.leave.some((l) => l.day === d) ? (
+                            r.leave
+                              .filter((l) => l.day === d)
+                              .map((l) => (
+                                <span key={d} title={l.message} className={`text-xs ${l.state === 'short' || l.state === 'problem' ? 'font-semibold text-red-700' : 'text-sky-800'}`}>
+                                  {LEAVE_LABEL[l.kind].split(' ')[0]}
+                                  {l.state === 'done' && ' ✓'}
+                                </span>
+                              ))
                           ) : (
                             '–'
                           )}
@@ -256,7 +276,7 @@ export function XeroPayrollPanel(p: Props) {
                 disabled={pending || chosen.size === 0 || !rate}
                 className="rounded-md bg-[#13B5EA] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
               >
-                {pending ? 'Sending…' : `Send ${chosen.size} timesheet${chosen.size === 1 ? '' : 's'} to Xero`}
+                {pending ? 'Sending…' : `Send ${chosen.size} ${chosen.size === 1 ? 'person' : 'people'} to Xero`}
               </button>
               <span className="text-xs text-black/60">
                 {!rate ? 'Choose the pay item first. ' : ''}Sending again replaces the draft in Xero; approved ones are left alone.
@@ -266,8 +286,8 @@ export function XeroPayrollPanel(p: Props) {
         )}
         {results && (
           <ul className="mt-4 space-y-1 text-sm">
-            {results.map((r) => (
-              <li key={r.userId} className={r.ok ? 'text-green-800' : 'text-red-700'}>
+            {results.map((r, i) => (
+              <li key={i} className={r.ok ? 'text-green-800' : 'text-red-700'}>
                 {r.ok ? '✓' : '✕'} {r.name}: {r.message}
               </li>
             ))}

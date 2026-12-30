@@ -50,6 +50,10 @@ export async function autoSendTimesheets(origin: string): Promise<string> {
     if (!sent.length && !failed.length) continue
     lines.push(`${cal.name}, ${nzDay(cal.periodStartDate)} – ${nzDay(cal.periodEndDate)}:`)
     for (const x of sent) {
+      if (x.leave) {
+        lines.push(`  ✓ ${x.name}: ${x.message}`)
+        continue
+      }
       const h = await hoursForPeriod(x.userId, cal.periodStartDate, cal.periodEndDate)
       const flags = [
         h.noLunch.length && `no lunch break ${h.noLunch.map(nzDay).join(', ')}`,

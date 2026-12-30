@@ -11,7 +11,8 @@ const TOKEN_URL = 'https://identity.xero.com/connect/token'
 const CONNECTIONS_URL = 'https://api.xero.com/connections'
 const PAYROLL_NZ = 'https://api.xero.com/payroll.xro/2.0'
 
-// Read employees and pay settings, write timesheets; offline_access keeps
+// Read employees and pay settings, write timesheets and leave (leave comes
+// under payroll.employees); offline_access keeps
 // the connection going without signing in again.
 // accounting.invoices: customer invoices and supplier bills onto jobs (read),
 // and approved variations as draft invoices (write - drafts only).
@@ -21,7 +22,7 @@ const PAYROLL_NZ = 'https://api.xero.com/payroll.xro/2.0'
 // the supplier credit note (credit notes and allocations themselves come
 // under accounting.invoices).
 export const XERO_SCOPES =
-  'openid profile email offline_access payroll.employees.read payroll.timesheets payroll.settings.read accounting.invoices accounting.contacts.read accounting.attachments files'
+  'openid profile email offline_access payroll.employees payroll.timesheets payroll.settings.read accounting.invoices accounting.contacts.read accounting.attachments files'
 
 // The Files API (Xero's Documents / Files). Throws MISSING_FILES_PERMISSION
 // when the connection was made before 'files' was added - reconnect to fix.
@@ -216,7 +217,7 @@ function problemText(json: unknown, status: number): string {
 
 export async function payrollNz<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
   const { token, tenantId } = await accessToken()
-  const res = await fetch(`${PAYROLL_NZ}${path}`, {
+  const send = () => fetch(`${PAYROLL_NZ}${path}`, {
     method: init.method ?? 'GET',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -227,6 +228,12 @@ export async function payrollNz<T>(path: string, init: { method?: string; body?:
     body: init.body ? JSON.stringify(init.body) : undefined,
     cache: 'no-store',
   })
+  let res = await send()
+  if (res.status === 429) {
+    const wait = Math.min(Number(res.headers.get('Retry-After') ?? 5) || 5, 20)
+    await new Promise((r) => setTimeout(r, wait * 1000))
+    res = await send()
+  }
   const json = await res.json().catch(() => null)
   if (!res.ok) throw new Error(problemText(json, res.status))
   return json as T

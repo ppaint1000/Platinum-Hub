@@ -18,6 +18,7 @@ import {
   type XeroEmployee,
 } from '@/lib/xero/client'
 import { hoursForPeriod, periodDates, shiftPeriod } from '@/lib/xero/timesheets'
+import { canSendLeave, leaveFor } from '@/lib/xero/leave'
 import { XeroPayrollPanel, type PreviewRow } from './xero-panel'
 import { disconnectXeroAction } from './actions'
 
@@ -130,6 +131,7 @@ export default async function XeroPayrollPage({
   const offset = q.period === 'prev' ? -1 : 0
   const period = calendar ? shiftPeriod(calendar.periodStartDate, calendar.periodEndDate, offset) : null
 
+  const leaveAllowed = await canSendLeave()
   let preview: PreviewRow[] = []
   if (calendar && period) {
     const onCalendar = staff.filter((s) => {
@@ -140,6 +142,7 @@ export default async function XeroPayrollPage({
       .from('xero_timesheet_pushes')
       .select('user_id, hours, pushed_at')
       .eq('period_start', period.start)
+    const leave = await leaveFor(onCalendar.map((s) => s.id), period.start, period.end).catch(() => new Map() as Awaited<ReturnType<typeof leaveFor>>)
     const pushedBy = new Map((pushes ?? []).map((p) => [p.user_id as string, p]))
     preview = await Promise.all(
       onCalendar.map(async (s) => {
@@ -153,6 +156,7 @@ export default async function XeroPayrollPage({
           needsCheck: h.needsCheck,
           noLunch: h.noLunch,
           openShifts: h.openShifts,
+          leave: leave.get(s.id)?.statuses ?? [],
           sent: p ? { hours: Number(p.hours), at: p.pushed_at as string } : null,
         }
       })
@@ -207,6 +211,14 @@ export default async function XeroPayrollPage({
                 {offset === 0 ? '← Previous pay period' : 'Current pay period →'}
               </Link>
             </div>
+          )}
+          {!leaveAllowed && (
+            <p className="rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              To send sick, annual and unpaid leave too, Xero needs to allow it once.{' '}
+              <a href="/api/xero/connect" className="font-semibold underline">
+                Connect again
+              </a>
+            </p>
           )}
           <XeroPayrollPanel
             staff={staff}

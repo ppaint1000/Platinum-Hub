@@ -192,8 +192,10 @@ export async function setDayOffAction(userId: string, week: string, day: string,
   let error
   if (value) {
     const pick = DAY_OFF.find((d) => d.value === value)
-    const reason = value === 'other' ? text.trim().slice(0, 200) : pick?.label
-    if (!pick || !reason) return { error: 'Type the reason.' }
+    // Always say why, whatever is picked.
+    const why = text.trim().slice(0, 200)
+    if (!pick || !why) return { error: 'Add a comment to say why.' }
+    const reason = value === 'other' ? why : `${pick.label} - ${why}`
     const row = { absence_type: pick.type, reason, recorded_by: profile.id, recorded_at: now, dismissed_at: null }
     ;({ error } = existing
       ? await db.from('absences').update(row).eq('id', existing.id)

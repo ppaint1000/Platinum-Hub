@@ -10,6 +10,7 @@ import type { WeekFile } from '@/lib/timesheets/timesheetPhotos'
 import type { ServerState } from '@/lib/timesheets/serverLink'
 import type { Change } from '@/lib/timesheets/checkChanges'
 import { dayOffFromNote, type DayOff } from '@/lib/timesheets/dayOff'
+import type { LeaveStatus } from '@/lib/xero/leavePlan'
 import { DayOffPicker } from './day-off-picker'
 import { answerServerAction, assignFileAction, dismissFileAction, editNoteAction, putBackAction, getTimesheetsAction, saveDaysAction, saveReadingsAction, setCheckedAction, setDayOffAction, tickAllAction, type DayEdit } from './actions'
 import { SaveToFolder } from './save-to-folder'
@@ -27,7 +28,7 @@ export type CheckPerson = {
   sentHours: number | null
   files: WeekFile[]
   // removed = the office took this day's times out here
-  days: { date: string; hub: HubDay | null; sheet: SheetDay | null; log: Change[]; removed: boolean; off: DayOff | null; holiday: string | null }[]
+  days: { date: string; hub: HubDay | null; sheet: SheetDay | null; log: Change[]; removed: boolean; off: DayOff | null; holiday: string | null; leave: LeaveStatus | null }[]
 }
 type Site = { id: string; name: string }
 
@@ -191,7 +192,7 @@ export function CheckList(p: {
 
 // The timesheet has been read and every day matches the Hub.
 const agrees = (x: CheckPerson, today: string) =>
-  x.days.some((d) => d.sheet) && x.days.every((d) => diffsOf(d).length === 0 && !(x.onPayroll && !x.salary && isMissing(d, today) && !d.off))
+  x.days.some((d) => d.sheet) && x.days.every((d) => d.leave?.state !== 'short' && diffsOf(d).length === 0 && !(x.onPayroll && !x.salary && isMissing(d, today) && !d.off))
 
 function NoteBox(p: { note: string; disabled: boolean; label: string; onSave: (note: string) => void }) {
   const [note, setNote] = useState(p.note)
@@ -234,6 +235,8 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
   // Days off with no reason recorded. Contractors and salaried staff don't need one.
   const noReason = rows.filter((r) => r.missing && !r.off && person.onPayroll && !person.salary)
   const offDays = rows.filter((r) => r.off && !r.hub)
+  // Xero hasn't got the sick or annual leave to cover it.
+  const short = rows.filter((r) => r.leave?.state === 'short')
   const mustAdd = person.noClock && toAdd.length > 0
 
   // Start from what's on the timesheet where it differs, else from the Hub.
@@ -310,11 +313,15 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
   })
 
   const status = person.ticked
-    ? { text: 'Checked', cls: 'bg-green-100 text-green-900' }
+    ? short.length
+      ? { text: `Checked - not enough ${short[0].leave!.kind} leave`, cls: 'bg-red-100 text-red-900' }
+      : { text: 'Checked', cls: 'bg-green-100 text-green-900' }
     : mustAdd
       ? { text: `${toAdd.length} day${toAdd.length === 1 ? '' : 's'} to add to the Hub`, cls: 'bg-amber-100 text-amber-900' }
       : issues.length
         ? { text: `${issues.length} day${issues.length === 1 ? '' : 's'} to look at`, cls: 'bg-red-100 text-red-900' }
+        : short.length
+          ? { text: `Not enough ${short[0].leave!.kind} leave`, cls: 'bg-red-100 text-red-900' }
         : noReason.length
           ? { text: `${noReason.length} day${noReason.length === 1 ? '' : 's'} with no reason`, cls: 'bg-amber-100 text-amber-900' }
           : person.salary && !person.total
@@ -444,7 +451,7 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
                               run(async () => {
                                 const saved = await saveDaysAction(person.id, week, [{ ...startEdit(r), comment: written ? r.sheet!.note! : '', remove: true }], person.ticked)
                                 // Their timesheet already says why they were off.
-                                return saved.error || !written || r.off ? saved : setDayOffAction(person.id, week, r.date, written, '')
+                                return saved.error || !written || r.off ? saved : setDayOffAction(person.id, week, r.date, written, 'From their timesheet')
                               })
                             }}
                             disabled={pending}
@@ -543,7 +550,7 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
                       {!r.hub && !r.holiday && (r.missing || r.off || editing) && r.date <= today && (
                         <div className={open ? 'mt-1.5' : ''}>
                           <DayOffPicker
-                            key={r.off?.label ?? 'none'}
+                            key={r.off ? `${r.off.label}|${r.off.comment}` : 'none'}
                             off={r.off}
                             note={r.sheet?.note ?? null}
                             salary={person.salary}
@@ -551,6 +558,12 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
                             label={`${person.name} ${day} reason for no hours`}
                             onSave={(value, text) => save(() => setDayOffAction(person.id, week, r.date, value, text))}
                           />
+                          {r.leave && r.off && (
+                            <span className={`mt-1 block text-xs ${r.leave.state === 'short' ? 'font-semibold text-red-700' : r.leave.state === 'problem' ? 'text-amber-800' : 'text-black/60'}`}>
+                              {r.leave.message}
+                              {r.leave.state === 'short' && ' - change it to Unpaid leave, or sort it in Xero first'}
+                            </span>
+                          )}
                         </div>
                       )}
                     </td>

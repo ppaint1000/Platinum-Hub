@@ -12,7 +12,8 @@ export const DAY_OFF = [
 ] as const satisfies readonly { value: string; label: string; type: AbsenceType }[]
 
 export type DayOffValue = (typeof DAY_OFF)[number]['value']
-export type DayOff = { value: DayOffValue; label: string }
+// comment = why, as typed by the office.
+export type DayOff = { value: DayOffValue; label: string; comment: string }
 
 // Quick picks on the Absences page: the same, plus the ones only that page needs.
 export const ABSENCE_PICKS = [
@@ -35,16 +36,17 @@ export function pickToRecord(value: unknown, text: string): { absence_type: Abse
 }
 
 // Added to the reason when the Hub took it from the emailed timesheet.
-export const FROM_SHEET = ' (from their timesheet)'
+export const FROM_SHEET = ' - From their timesheet'
 
 // What an absence record (made here or on the Absences page) shows as here.
 export function dayOffOf(type: AbsenceType | null, reason: string | null, typeLabel: string): DayOff | null {
   if (!type) return null
-  const text = (reason ?? '').replace(FROM_SHEET, '').trim()
-  const named = DAY_OFF.find((d) => d.value !== 'other' && text.toLowerCase() === d.label.toLowerCase())
-  if (named && named.type === type) return { value: named.value, label: named.label }
-  if (type === 'sick') return { value: 'sick', label: text && !/^sick/i.test(text) ? `Sick leave (${text})` : 'Sick leave' }
-  return { value: 'other', label: text || typeLabel }
+  // (…) is how it was first written when taken from the timesheet.
+  const text = (reason ?? '').replace(' (from their timesheet)', FROM_SHEET).trim()
+  const named = DAY_OFF.find((d) => d.value !== 'other' && d.type === type && (text.toLowerCase() === d.label.toLowerCase() || text.toLowerCase().startsWith(`${d.label.toLowerCase()} - `)))
+  if (named) return { value: named.value, label: named.label, comment: text.slice(named.label.length + 3).trim() }
+  if (type === 'sick') return { value: 'sick', label: 'Sick leave', comment: text }
+  return { value: 'other', label: text || typeLabel, comment: text }
 }
 
 // "Sick leave" written on the timesheet, say.
