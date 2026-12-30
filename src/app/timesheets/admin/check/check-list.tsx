@@ -326,9 +326,22 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
         </span>
         <span className="ml-auto flex flex-wrap gap-3 text-sm">
           {person.files.map((f, i) => (
-            <a key={f.id} href={f.url} target="_blank" rel="noreferrer" className="underline">
-              Timesheet{person.files.length > 1 ? ` ${i + 1}` : ''}
-            </a>
+            <span key={f.id} className="whitespace-nowrap">
+              <a href={f.url} target="_blank" rel="noreferrer" className="underline">
+                Timesheet{person.files.length > 1 ? ` ${i + 1}` : ''}
+              </a>
+              {person.files.length > 1 && (
+                <button
+                  disabled={pending}
+                  onClick={() => confirm(`Remove timesheet ${i + 1} from ${person.name}'s card? The email stays in Gmail.`) && save(() => dismissFileAction(f.id))}
+                  aria-label={`Remove timesheet ${i + 1} for ${person.name}`}
+                  title="Remove this copy"
+                  className="ml-1 px-1 text-red-700"
+                >
+                  ✕
+                </button>
+              )}
+            </span>
           ))}
           {!editing && rows.some((r) => r.hub || r.sheet || r.log.length > 0) && (
             <button onClick={() => setShowAll(!showAll)} className="underline">

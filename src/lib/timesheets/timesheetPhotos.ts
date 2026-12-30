@@ -147,12 +147,14 @@ export async function syncTimesheetFiles(weekEnding: string): Promise<{ added: n
   const db = createAdminClient();
   const [{ data: staff }, { data: have, error: haveError }, { data: known }] = await Promise.all([
     db.from("profiles").select("id, email").is("deleted_at", null).returns<{ id: string; email: string | null }[]>(),
-    db.from("timesheet_files").select("source_key, sender_email, original_name").eq("week_ending", weekEnding),
+    db.from("timesheet_files").select("source_key, sender_email, path").eq("week_ending", weekEnding),
     db.from("timesheet_files").select("sender_email, user_id").not("sender_email", "is", null).not("user_id", "is", null).order("created_at"),
   ]);
   if (haveError) throw new Error(haveError.message);
   const got = new Set((have ?? []).map((h) => h.source_key as string));
-  const names = new Set((have ?? []).map((h) => `${h.sender_email}|${h.original_name}`));
+  // Who already has a timesheet in for this week (path is blank once a file
+  // has been marked "Not a timesheet").
+  const sentOne = new Set((have ?? []).filter((h) => h.sender_email && h.path).map((h) => h.sender_email as string));
   // Login emails, plus any other address already matched to someone here.
   const byEmail = new Map<string, string>();
   for (const k of known ?? []) byEmail.set(k.sender_email as string, k.user_id as string);
@@ -177,7 +179,8 @@ export async function syncTimesheetFiles(weekEnding: string): Promise<{ added: n
         for (const u of (await client.search({ gmraw: q }, { uid: true })) || []) uids.add(u);
       }
       const messages = uids.size ? await client.fetchAll([...uids], { envelope: true, bodyStructure: true, uid: true }, { uid: true }) : [];
-      for (const msg of messages) {
+      // Oldest first, so the original email is taken before any reply to it.
+      for (const msg of messages.sort((a, b) => a.uid - b.uid)) {
         const sender = msg.envelope?.from?.[0];
         const address = sender?.address?.trim().toLowerCase() ?? "";
         const own = address === user.toLowerCase() || !address;
@@ -190,14 +193,16 @@ export async function syncTimesheetFiles(weekEnding: string): Promise<{ added: n
         if (own && !report && /^(re: |fwd: )*(timesheet confirmed|weekly timesheet report|timesheet check)/i.test(subject)) continue;
         // Staff send petrol receipts and invoices from the same address.
         if (/receipt|invoice|petrol|fuel/i.test(subject) && !TIMESHEET_SUBJECT.test(subject)) continue;
+        // Replying carries their earlier photo along again: one timesheet per
+        // person, so a reply only counts if nothing has come in from them yet.
+        // (Checked per email, so a two-page sheet still comes in whole.)
+        if (!own && /^\s*re\s*:/i.test(subject) && sentOne.has(address)) continue;
         for (const part of attachmentParts(msg.bodyStructure)) {
           const name = safeName(part.dispositionParameters?.filename ?? part.parameters?.name ?? "attachment");
           const ext = extOf(name);
           if (!MIME[ext]) continue;
           const key = `${msg.uid}-${part.part}`;
           if (got.has(key)) continue;
-          // A reply that carries their earlier photo along with it.
-          if (/^re:/i.test(subject) && names.has(`${address}|${name}`)) continue;
           if (Date.now() - started > SYNC_MS) {
             more = true;
             continue;
@@ -224,7 +229,7 @@ export async function syncTimesheetFiles(weekEnding: string): Promise<{ added: n
           );
           if (error) throw new Error(error.message);
           got.add(key);
-          names.add(`${address}|${name}`);
+          if (!own) sentOne.add(address);
           added++;
         }
       }
