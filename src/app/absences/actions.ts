@@ -3,7 +3,8 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth/requireAdmin";
-import { isAbsenceType } from "@/lib/absences/types";
+import { ABSENCE_LABEL, isAbsenceType } from "@/lib/absences/types";
+import { pickToRecord } from "@/lib/timesheets/dayOff";
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -25,16 +26,16 @@ async function currentUserId(supabase: Awaited<ReturnType<typeof requireAdmin>>)
   return user?.id ?? null;
 }
 
-// Record (or change) why someone was away. A reason is always required.
+// Record (or change) why someone was away. Typing more is optional.
 export async function recordAbsenceAction(formData: FormData) {
   const supabase = await requireAdmin();
   const id = String(formData.get("id") ?? "");
   const type = formData.get("type");
-  const reason = String(formData.get("reason") ?? "").trim();
+  const typed = String(formData.get("reason") ?? "").trim();
   const page = `/absences/${id}`;
 
   if (!isAbsenceType(type)) back(page, "Pick whether they were sick, on leave, rained off or not rostered.");
-  if (!reason) back(page, "Please give a reason.");
+  const reason = typed || ABSENCE_LABEL[type];
 
   const { error } = await supabase
     .from("absences")
@@ -47,6 +48,25 @@ export async function recordAbsenceAction(formData: FormData) {
   redirect("/absences?saved=1");
 }
 
+// One reason for any number of waiting days at once (the Needs a reason list).
+// "hide" takes them off the list without recording anything.
+export async function recordDaysAction(ids: string[], pick: string, text: string): Promise<{ error?: string }> {
+  const supabase = await requireAdmin();
+  if (ids.length === 0 || ids.length > 300) return { error: "Pick at least one day." };
+  const now = new Date().toISOString();
+  const record = pick === "hide" ? null : pickToRecord(pick, text);
+  if (pick !== "hide" && !record) return { error: "Type the reason." };
+  const { error } = await supabase
+    .from("absences")
+    .update(record ? { ...record, recorded_by: await currentUserId(supabase), recorded_at: now } : { dismissed_at: now })
+    .in("id", ids)
+    .is("absence_type", null);
+  if (error) return { error: error.message };
+  revalidatePath("/absences");
+  revalidatePath("/dashboard");
+  return {};
+}
+
 // Record an absence ahead of time (e.g. booked leave) or after the fact.
 // If the 9am check already flagged that person for that day, this fills it in.
 export async function addAbsenceAction(formData: FormData) {
@@ -54,13 +74,11 @@ export async function addAbsenceAction(formData: FormData) {
   const userId = String(formData.get("user_id") ?? "");
   const from = String(formData.get("from") ?? "");
   const to = String(formData.get("to") ?? "") || from;
-  const type = formData.get("type");
-  const reason = String(formData.get("reason") ?? "").trim();
+  const record = pickToRecord(formData.get("pick"), String(formData.get("reason") ?? ""));
 
   if (!userId) back("/absences", "Pick who was away.");
   if (!DATE.test(from) || !DATE.test(to) || to < from) back("/absences", "Check the dates.");
-  if (!isAbsenceType(type)) back("/absences", "Pick whether they were sick, on leave, rained off or not rostered.");
-  if (!reason) back("/absences", "Please give a reason.");
+  if (!record) back("/absences", "Pick a reason. For Other, type what it was.");
 
   // One row per weekday in the range.
   const days: string[] = [];
@@ -77,8 +95,7 @@ export async function addAbsenceAction(formData: FormData) {
     days.map((day) => ({
       user_id: userId,
       absence_date: day,
-      absence_type: type,
-      reason,
+      ...record,
       flagged_by_check: false,
       recorded_by: recordedBy,
       recorded_at: now,

@@ -12,6 +12,8 @@ import {
 } from "@/components/dashboard/parts";
 import { RANGE_LABEL, absencesHref, type AbsenceRange, type AbsencesData } from "@/lib/absences/data";
 import { ABSENCE_LABEL, ABSENCE_TYPES, COUNTED_TYPES, type AbsenceType } from "@/lib/absences/types";
+import { ABSENCE_PICKS } from "@/lib/timesheets/dayOff";
+import { PendingList, type PendingPerson } from "./PendingList";
 import {
   addAbsenceAction,
   addClosedDaysAction,
@@ -140,6 +142,16 @@ function RangeTabs({ range }: { range: AbsenceRange }) {
   );
 }
 
+function groupByPerson(pending: AbsencesData["pending"]): PendingPerson[] {
+  const people = new Map<string, PendingPerson>();
+  for (const a of pending) {
+    const p = people.get(a.userId) ?? { id: a.userId, name: a.name, days: [] };
+    p.days.push({ id: a.id, date: a.date });
+    people.set(a.userId, p);
+  }
+  return [...people.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
 function PendingSection({ data, confirmClear }: { data: AbsencesData; confirmClear: boolean }) {
   if (data.pending.length === 0) return null;
   const here = absencesHref(data.range);
@@ -186,27 +198,11 @@ function PendingSection({ data, confirmClear }: { data: AbsencesData; confirmCle
         </div>
       )}
 
-      <Card>
-        <ul className="flex flex-col divide-y divide-[#EFEDE7]">
-          {data.pending.map((a) => (
-            <li key={a.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3">
-              <div className="flex min-w-0 flex-col">
-                <span className="text-[15px] font-semibold">{a.name}</span>
-                <span className="text-[13px] text-[#5B6472]">Not clocked in by 9am · {fmtDate(a.date)}</span>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <DeleteButton id={a.id} returnTo={here} />
-                <Link
-                  href={`/absences/${a.id}`}
-                  className="flex min-h-11 items-center rounded-lg bg-[#B91C1C] px-4 text-sm font-semibold text-white hover:bg-[#991B1B]"
-                >
-                  Record reason
-                </Link>
-              </div>
-            </li>
-          ))}
-        </ul>
-      </Card>
+      <p className="text-sm text-[#5B6472]">
+        Pick one reason for all of someone&apos;s days, or tap just the days it applies to. Days with hours in the Hub
+        or on an emailed timesheet clear themselves.
+      </p>
+      <PendingList people={groupByPerson(data.pending)} />
     </section>
   );
 }
@@ -436,10 +432,22 @@ function AddAbsence({ data }: { data: AbsencesData }) {
               <input type="date" name="to" className={input} />
             </label>
           </div>
-          <TypeRadios />
           <label className={label}>
             Reason
-            <textarea name="reason" required rows={2} className={`${input} py-2`} />
+            <select name="pick" required className={input} defaultValue="">
+              <option value="" disabled>
+                Choose a reason…
+              </option>
+              {ABSENCE_PICKS.map((p) => (
+                <option key={p.value} value={p.value}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={label}>
+            Note (only needed for Other)
+            <input type="text" name="reason" maxLength={200} className={input} />
           </label>
           <button type="submit" className={`${button} self-start`}>
             Save absence

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { requireAdmin } from "@/lib/auth/requireAdmin";
+import { pendingAbsenceCount } from "@/lib/absences/check";
 import { loadAbsences, parseRange } from "@/lib/absences/data";
 import { AbsencesDashboard } from "@/components/absences/AbsencesDashboard";
 import { DashboardShell } from "@/components/dashboard/parts";
@@ -19,6 +20,8 @@ export default async function AbsencesPage({
   const range = parseRange(rangeParam);
 
   const supabase = await requireAdmin();
+  // First, so days the Hub can settle itself are already off the list.
+  await pendingAbsenceCount();
   const data = await loadAbsences(supabase, range);
 
   return (

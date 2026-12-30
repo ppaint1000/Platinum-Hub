@@ -9,8 +9,11 @@
 // Safe to run on every page load: a person/day already flagged or already
 // recorded is left alone.
 
+import { cache } from "react";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { addDays, nzDateKey, nzDayStartUtcIso, nzTodayDateString } from "@/lib/timesheets/formatNZ";
+import { DAY_OFF, FROM_SHEET, dayOffFromNote } from "@/lib/timesheets/dayOff";
+import { isTime } from "@/lib/timesheets/sheetCompare";
 import { publicHolidayOn } from "./holidays";
 
 const CHECK_HOUR = 9;
@@ -79,11 +82,80 @@ async function flagMissingClockIns() {
   await admin.from("absences").upsert(rows, { onConflict: "user_id,absence_date", ignoreDuplicates: true });
 }
 
+// Clears what the Hub can work out for itself, so only real unknowns wait for
+// the office. Waiting absences only - anything already recorded is left alone:
+//  - hours in the Hub that day (clocked in late, or added afterwards): not away
+//  - the emailed timesheet has times: they worked; Timesheet Check adds them
+//  - the emailed timesheet says sick / annual / unpaid leave: recorded as that
+async function settleFromTimesheets() {
+  const admin = createAdminClient();
+  const { data: waiting } = await admin
+    .from("absences")
+    .select("id, user_id, absence_date")
+    .is("absence_type", null)
+    .is("dismissed_at", null)
+    .order("absence_date")
+    .returns<{ id: string; user_id: string; absence_date: string }[]>();
+  if (!waiting?.length) return;
+  const from = waiting[0].absence_date;
+  const to = waiting[waiting.length - 1].absence_date;
+  const ids = [...new Set(waiting.map((w) => w.user_id))];
+
+  const worked = new Set<string>();
+  const PAGE = 1000;
+  for (let start = 0; ; start += PAGE) {
+    const { data, error } = await admin
+      .from("timesheet_entries")
+      .select("user_id, clock_in_at")
+      .in("user_id", ids)
+      .gte("clock_in_at", nzDayStartUtcIso(from))
+      .lt("clock_in_at", nzDayStartUtcIso(addDays(to, 1)))
+      .order("clock_in_at")
+      .range(start, start + PAGE - 1);
+    if (error) return;
+    for (const e of data ?? []) worked.add(`${e.user_id}|${nzDateKey(e.clock_in_at as string)}`);
+    if ((data ?? []).length < PAGE) break;
+  }
+
+  const { data: sheets } = await admin
+    .from("timesheet_sheet_days")
+    .select("user_id, day, start_time, finish_time, note")
+    .in("user_id", ids)
+    .gte("day", from)
+    .lte("day", to)
+    .returns<{ user_id: string; day: string; start_time: string | null; finish_time: string | null; note: string | null }[]>();
+  const leave = new Map<string, ReturnType<typeof dayOffFromNote>>();
+  for (const s of sheets ?? []) {
+    const key = `${s.user_id}|${s.day}`;
+    if (isTime(s.start_time) && isTime(s.finish_time)) worked.add(key);
+    else leave.set(key, dayOffFromNote(s.note));
+  }
+
+  const now = new Date().toISOString();
+  const present = waiting.filter((w) => worked.has(`${w.user_id}|${w.absence_date}`)).map((w) => w.id);
+  // The null checks again: never overwrite a reason someone has just saved.
+  if (present.length)
+    await admin.from("absences").update({ dismissed_at: now }).in("id", present).is("absence_type", null);
+  for (const d of DAY_OFF) {
+    const matching = waiting
+      .filter((w) => !present.includes(w.id) && leave.get(`${w.user_id}|${w.absence_date}`) === d.value)
+      .map((w) => w.id);
+    if (matching.length)
+      await admin
+        .from("absences")
+        .update({ absence_type: d.type, reason: d.label + FROM_SHEET, recorded_at: now })
+        .in("id", matching)
+        .is("absence_type", null);
+  }
+}
+
 // For the top bar: runs the check, then how many absences need a reason.
 // Never throws - a failed check just means no highlight this time.
-export async function pendingAbsenceCount(): Promise<number> {
+// Once per page load, however many places ask.
+export const pendingAbsenceCount = cache(async (): Promise<number> => {
   try {
     await flagMissingClockIns();
+    await settleFromTimesheets();
     const { count } = await createAdminClient()
       .from("absences")
       .select("id", { count: "exact", head: true })
@@ -93,4 +165,4 @@ export async function pendingAbsenceCount(): Promise<number> {
   } catch {
     return 0;
   }
-}
+});
