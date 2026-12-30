@@ -14,6 +14,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { addDays, nzDateKey, nzDayStartUtcIso, nzTodayDateString } from "@/lib/timesheets/formatNZ";
 import { DAY_OFF, FROM_SHEET, dayOffFromNote } from "@/lib/timesheets/dayOff";
 import { isTime } from "@/lib/timesheets/sheetCompare";
+import { offPayrollContractors } from "./contractors";
 import { publicHolidayOn } from "./holidays";
 
 const CHECK_HOUR = 9;
@@ -68,12 +69,13 @@ async function flagMissingClockIns() {
     .eq("no_clock", false)
     .returns<{ id: string }[]>();
 
+  const contractors = await offPayrollContractors(admin, today);
   const present = new Set((entries ?? []).map((e) => `${e.user_id}|${nzDateKey(e.clock_in_at as string)}`));
   const done = new Set((existing ?? []).map((a) => `${a.user_id}|${a.absence_date}`));
 
   const rows = days.flatMap((day) =>
     (staff ?? [])
-      .filter((s) => !present.has(`${s.id}|${day}`) && !done.has(`${s.id}|${day}`))
+      .filter((s) => !contractors.has(s.id) && !present.has(`${s.id}|${day}`) && !done.has(`${s.id}|${day}`))
       .map((s) => ({ user_id: s.id, absence_date: day, flagged_by_check: true }))
   );
   if (rows.length === 0) return;

@@ -20,6 +20,7 @@ export type CheckPerson = {
   noClock: boolean
   salary: boolean
   onPayroll: boolean
+  contractor: boolean
   total: number
   ticked: boolean
   changedSinceTick: boolean
@@ -317,6 +318,7 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
           {person.name}
         </label>
         <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${status.cls}`}>{status.text}</span>
+        {person.contractor && <span className="text-xs text-black/60">Contractor</span>}
         {person.noClock && <span className="text-xs text-black/60">Doesn&apos;t clock in</span>}
         <span className="text-sm tabular-nums text-black/70">
           {hasSheet && <>Sheet {h(sheetTotal)} · </>}Hub {h(person.total)}

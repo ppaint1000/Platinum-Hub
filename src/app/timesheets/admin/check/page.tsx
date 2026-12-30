@@ -11,6 +11,7 @@ import { hoursForPeriod } from '@/lib/xero/timesheets'
 import { addDays, nzDateKey, nzTimeString, nzTodayDateString } from '@/lib/timesheets/formatNZ'
 import { recentWeekEndings, weekEndingLabel, weekFiles } from '@/lib/timesheets/timesheetPhotos'
 import { isTime, type HubDay, type SheetDay } from '@/lib/timesheets/sheetCompare'
+import { offPayrollContractors } from '@/lib/absences/contractors'
 import { publicHolidayOn } from '@/lib/absences/holidays'
 import { ABSENCE_LABEL, type AbsenceType } from '@/lib/absences/types'
 import { dayOffOf } from '@/lib/timesheets/dayOff'
@@ -94,6 +95,7 @@ export default async function TimesheetCheckPage({ searchParams }: { searchParam
   // The tables come from supabase/timesheet_check.sql.
   const setupError = sheets.error ?? checks.error ?? (filesError ? { message: filesError } : null)
 
+  const contractors = await offPayrollContractors(db, nzTodayDateString())
   const onPayroll = new Set((links ?? []).map((l) => l.user_id as string))
   const activeSites = new Set((sites ?? []).map((s) => s.id))
   const jobForPlace = new Map<string, string>()
@@ -117,6 +119,7 @@ export default async function TimesheetCheckPage({ searchParams }: { searchParam
         // Supervisors are on salary: a day with no hours is a normal day.
         salary: p.role === 'supervisor',
         onPayroll: onPayroll.has(p.id),
+        contractor: contractors.has(p.id),
         total,
         ticked: tick !== undefined && Math.abs(tick - total) < 0.01,
         changedSinceTick: tick !== undefined && Math.abs(tick - total) >= 0.01,

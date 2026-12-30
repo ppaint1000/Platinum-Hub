@@ -297,6 +297,11 @@ function UserRowItem({
             {staffType && <span className="font-normal text-ink-soft"> · {staffType}</span>}
           </div>
           <div className="text-sm text-ink-soft">{user.email}</div>
+          {user.payRate?.employmentType === "contractor" && (
+            <span className="mt-1 inline-block rounded-full bg-[#E3ECF8] px-2 py-0.5 text-xs font-semibold text-[#163A69]">
+              Contractor
+            </span>
+          )}
           {user.pending && user.is_active && (
             <div className="text-xs text-amber-700">Invited - hasn&apos;t signed in yet</div>
           )}
