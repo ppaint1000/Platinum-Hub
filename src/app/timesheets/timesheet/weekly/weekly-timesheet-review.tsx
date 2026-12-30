@@ -18,6 +18,7 @@ type EntryRow = {
 type DayGroup = {
   label: string
   date: string
+  holiday: string | null
   entries: EntryRow[]
 }
 
@@ -64,6 +65,7 @@ export function WeeklyTimesheetReview({
   const totalHours = allEntries.reduce((sum, e) => sum + (e.hours ?? 0), 0)
   const hasOpenShift = allEntries.some((e) => e.finish === null)
   const hasEntries = allEntries.length > 0
+  const holidayHours = days.filter((d) => d.holiday && d.entries.length === 0).length * 8
 
   function handleConfirm() {
     setError('')
@@ -99,7 +101,7 @@ export function WeeklyTimesheetReview({
         to have the office correct it.
       </p>
 
-      {!hasEntries ? (
+      {!hasEntries && !holidayHours ? (
         <p className="text-sm text-black/60">No shifts recorded for this week yet.</p>
       ) : (
         <div className="overflow-x-auto rounded-lg border border-black/10">
@@ -123,9 +125,19 @@ export function WeeklyTimesheetReview({
                       <p className="font-medium">{day.label}</p>
                       <p className="text-xs text-black/50">{formatDayDate(day.date)}</p>
                     </td>
-                    <td className="p-3 align-top text-black/40" colSpan={6}>
-                      No shift
-                    </td>
+                    {day.holiday ? (
+                      <>
+                        <td className="p-3 align-top" colSpan={4}>
+                          Public holiday - {day.holiday}
+                        </td>
+                        <td className="p-3 align-top tabular-nums">8.00</td>
+                        <td />
+                      </>
+                    ) : (
+                      <td className="p-3 align-top text-black/40" colSpan={6}>
+                        No shift
+                      </td>
+                    )}
                   </tr>
                 ) : (
                   <Fragment key={day.date}>
@@ -185,7 +197,10 @@ export function WeeklyTimesheetReview({
                 <td className="p-3" colSpan={6}>
                   Total hours
                 </td>
-                <td className="p-3 tabular-nums">{totalHours.toFixed(2)}</td>
+                <td className="p-3 tabular-nums">
+                  {totalHours.toFixed(2)}
+                  {holidayHours > 0 && <span className="block text-xs text-black/60">+ {holidayHours.toFixed(2)} public holiday</span>}
+                </td>
               </tr>
             </tfoot>
           </table>

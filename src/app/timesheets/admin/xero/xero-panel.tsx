@@ -20,6 +20,7 @@ export type PreviewRow = {
   leave: LeaveStatus[]
   // Public holidays they're paid for (8 h each) unless they worked them.
   holidays: string[]
+  salary: boolean
   sent: { hours: number; at: string } | null
 }
 
@@ -168,7 +169,7 @@ export function XeroPayrollPanel(p: Props) {
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <label className="flex w-full max-w-sm flex-col gap-1 text-sm">
-            Public holidays not worked (8 h a day, employees only)
+            Public holidays not worked (8 h a day, all employees)
             <select value={holidayRate} onChange={(e) => setHolidayRate(e.target.value)} className={`${select} ${holidayRate ? '' : 'border-amber-400 bg-amber-50'}`}>
               <option value="">Choose…</option>
               {p.rates.map((r) => (
@@ -245,6 +246,7 @@ export function XeroPayrollPanel(p: Props) {
                             No lunch break on {r.noLunch.length} day(s) - see them ↗
                           </a>
                         )}
+                        {r.salary && r.holidays.length > 0 && <span className="block text-xs text-black/60">Salary - usual days go as salary, the holiday on its own line</span>}
                         {r.holidays.some((d) => r.days[d]) && (
                           <span className="block text-xs font-semibold text-red-700">Worked on a public holiday - check the rate and day in lieu in Xero</span>
                         )}

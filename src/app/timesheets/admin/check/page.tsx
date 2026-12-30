@@ -7,7 +7,7 @@ import Link from 'next/link'
 import { requireAdmin } from '@/lib/timesheets/authGuards'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getReportEntries } from '@/lib/timesheets/reports'
-import { hoursForPeriod } from '@/lib/xero/timesheets'
+import { hoursForPeriod, paidHolidays } from '@/lib/xero/timesheets'
 import { addDays, nzDateKey, nzTimeString, nzTodayDateString } from '@/lib/timesheets/formatNZ'
 import { recentWeekEndings, weekEndingLabel, weekFiles } from '@/lib/timesheets/timesheetPhotos'
 import { isTime, type HubDay, type SheetDay } from '@/lib/timesheets/sheetCompare'
@@ -97,6 +97,7 @@ export default async function TimesheetCheckPage({ searchParams }: { searchParam
   const setupError = sheets.error ?? checks.error ?? (filesError ? { message: filesError } : null)
 
   const contractors = await offPayrollContractors(db, nzTodayDateString())
+  const holidayPay = await paidHolidays((people ?? []).map((p) => p.id)).catch(() => new Set<string>())
   const onPayroll = new Set((links ?? []).map((l) => l.user_id as string))
   // Never stops the page: without Xero the days just show no balance.
   const leave = await leaveFor((people ?? []).map((p) => p.id).filter((id) => onPayroll.has(id)), monday, week).catch(() => new Map() as Awaited<ReturnType<typeof leaveFor>>)
@@ -157,7 +158,7 @@ export default async function TimesheetCheckPage({ searchParams }: { searchParam
           const log = changes.filter((c) => c.userId === p.id && c.day === d)
           const away = (absences ?? []).find((a) => a.user_id === p.id && a.absence_date === d)
           const off = away?.absence_type ? dayOffOf(away.absence_type, away.reason, ABSENCE_LABEL[away.absence_type]) : null
-          return { date: d, hub, sheet, off, holiday: holidayOn(d), leave: leave.get(p.id)?.statuses.find((l) => l.day === d) ?? null, log, removed: !hub && log.filter((c) => c.kind !== 'comment').at(-1)?.kind === 'removed' }
+          return { date: d, hub, sheet, off, holiday: holidayOn(d), holidayPay: !!publicHolidayOn(d) && new Date(`${d}T00:00:00Z`).getUTCDay() % 6 !== 0 && onPayroll.has(p.id) && holidayPay.has(p.id), leave: leave.get(p.id)?.statuses.find((l) => l.day === d) ?? null, log, removed: !hub && log.filter((c) => c.kind !== 'comment').at(-1)?.kind === 'removed' }
         }),
       }
     })

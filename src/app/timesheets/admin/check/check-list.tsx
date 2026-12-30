@@ -28,7 +28,7 @@ export type CheckPerson = {
   sentHours: number | null
   files: WeekFile[]
   // removed = the office took this day's times out here
-  days: { date: string; hub: HubDay | null; sheet: SheetDay | null; log: Change[]; removed: boolean; off: DayOff | null; holiday: string | null; leave: LeaveStatus | null }[]
+  days: { date: string; hub: HubDay | null; sheet: SheetDay | null; log: Change[]; removed: boolean; off: DayOff | null; holiday: string | null; holidayPay: boolean; leave: LeaveStatus | null }[]
 }
 type Site = { id: string; name: string }
 
@@ -308,7 +308,7 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
     if (editing) return r.hub || r.sheet || r.date <= today
     if (changing === r.date) return true
     if (view === 'none') return false
-    if (view === 'all') return r.hub || r.sheet || r.log.length > 0
+    if (view === 'all') return r.hub || r.sheet || r.log.length > 0 || r.holidayPay
     return !person.ticked && (r.log.length > 0 || noReason.includes(r) || offDays.includes(r) || (person.salary && r.missing) || issues.includes(r) || (mustAdd && toAdd.includes(r)))
   })
 
@@ -353,6 +353,7 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
         {person.noClock && <span className="text-xs text-black/60">Doesn&apos;t clock in</span>}
         <span className="text-sm tabular-nums text-black/70">
           {hasSheet && <>Sheet {h(sheetTotal)} · </>}Hub {h(person.total)}
+          {rows.some((r) => r.holidayPay && !r.hub) && <> · Public holiday {h(rows.filter((r) => r.holidayPay && !r.hub).length * 8)}</>}
           {rows.some((r) => r.removed) && <> · Set to 0: {rows.flatMap((r, i) => (r.removed ? [DAY[i]] : [])).join(', ')}</>}
           {offDays.length > 0 && <> · {[...new Set(offDays.map((r) => r.off!.label))].map((l) => `${l}: ${offDays.filter((r) => r.off!.label === l).map((r) => DAY[rows.indexOf(r)]).join(', ')}`).join(' · ')}</>}
         </span>
@@ -375,7 +376,7 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
               )}
             </span>
           ))}
-          {!editing && view !== 'all' && rows.some((r) => r.hub || r.sheet || r.log.length > 0) && (
+          {!editing && view !== 'all' && rows.some((r) => r.hub || r.sheet || r.log.length > 0 || r.holidayPay) && (
             <button onClick={() => setView('all')} className="underline">
               Show all days
             </button>
@@ -546,7 +547,12 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
                       {zeroed && (
                         <NoteBox key={zeroed.comment ?? ''} note={zeroed.comment ?? ''} disabled={pending} label={`${person.name} ${day} note`} onSave={(note) => save(() => editNoteAction(zeroed.id, note))} />
                       )}
-                      {!r.hub && r.holiday && <span className="text-black/60">{r.holiday}</span>}
+                      {!r.hub && r.holiday && (
+                        <span className="text-black/60">
+                          {r.holiday}
+                          {r.holidayPay && <strong className="text-sky-900"> - public holiday, 8 h</strong>}
+                        </span>
+                      )}
                       {!r.hub && !r.holiday && (r.missing || r.off || editing) && r.date <= today && (
                         <div className={open ? 'mt-1.5' : ''}>
                           <DayOffPicker

@@ -1,6 +1,9 @@
 import Link from 'next/link'
 import { getCurrentProfile } from '@/lib/supabase/profile'
 import { getReportEntries } from '@/lib/timesheets/reports'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { currentContractors } from '@/lib/absences/contractors'
+import { publicHolidayOn } from '@/lib/absences/holidays'
 import { addDays, mondayOf, nzDateKey, nzTimeString, nzTodayDateString } from '@/lib/timesheets/formatNZ'
 import { Watermark } from '@/components/timesheets/Watermark'
 import { WeeklyTimesheetReview } from './weekly-timesheet-review'
@@ -22,11 +25,14 @@ export default async function WeeklyTimesheetPage({
 
   const entries = await getReportEntries({ userId: profile.id, from, to })
 
+  // Employees' public holidays show on their own line (8 h). Weekdays only.
+  const contractor = (await currentContractors(createAdminClient(), nzTodayDateString()).catch(() => new Set([profile.id]))).has(profile.id)
   const days = DAY_LABELS.map((label, i) => {
     const date = addDays(from, i)
     return {
       label,
       date,
+      holiday: contractor || i > 4 ? null : (publicHolidayOn(date)?.name ?? null),
       entries: entries
         .filter((e) => nzDateKey(e.clock_in_at) === date)
         .map((e) => ({

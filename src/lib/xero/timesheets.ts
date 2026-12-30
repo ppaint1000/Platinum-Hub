@@ -8,7 +8,7 @@ import { applyPayRounding } from '@/lib/timesheets/payroll'
 import { addDays, nzDateKey, nzTodayDateString } from '@/lib/timesheets/formatNZ'
 import { currentContractors } from '@/lib/absences/contractors'
 import { publicHolidayOn } from '@/lib/absences/holidays'
-import { canSendLeave, sendLeave } from './leave'
+import { canSendLeave, leaveFor, sendLeave } from './leave'
 import { holidayRateId, payrollNz, SALARY_ROLES, salaryRateId, xeroEarningsRates, xeroEmployees } from './client'
 
 export type PeriodHours = {
@@ -76,10 +76,24 @@ export const publicHolidaysIn = (start: string, end: string) =>
     return dow !== 0 && dow !== 6 && !!publicHolidayOn(d)
   })
 
-// Contractors aren't paid public holidays, and a salary already covers them.
-export async function paidHolidays(people: { id: string; role: string }[]): Promise<Set<string>> {
+// Every employee, on wages or salary - not contractors.
+export async function paidHolidays(ids: string[]): Promise<Set<string>> {
   const contractors = await currentContractors(createAdminClient(), nzTodayDateString())
-  return new Set(people.filter((p) => !contractors.has(p.id) && !SALARY_ROLES.includes(p.role)).map((p) => p.id))
+  return new Set(ids.filter((id) => !contractors.has(id)))
+}
+
+// Someone on salary has no hours in the Hub, and a Xero timesheet takes the
+// place of their usual pay. So in a week with a public holiday their other
+// weekdays go on it as salary, with the holiday as its own line: the pay is
+// the same, split up. Leave days are left out - they go as leave.
+export function salaryWeek(start: string, end: string, worked: Record<string, number>, holidays: string[], leaveDays: string[], hoursPerDay: number): Record<string, number> {
+  const out = { ...worked }
+  for (const d of periodDates(start, end)) {
+    const dow = new Date(`${d}T00:00:00Z`).getUTCDay()
+    if (dow === 0 || dow === 6 || out[d] || holidays.includes(d) || leaveDays.includes(d)) continue
+    out[d] = hoursPerDay
+  }
+  return out
 }
 
 export type SendResult = { userId: string; name: string; ok: boolean; message: string; hours?: number; leave?: boolean }
@@ -98,6 +112,8 @@ export async function sendTimesheet(opts: {
   // Public holidays to pay, and the pay item they go on.
   holidays: string[]
   holidayRateId: string | null
+  // On salary: their leave days and usual hours a day (see salaryWeek).
+  salary: { leaveDays: string[]; hoursPerDay: number } | null
 }): Promise<SendResult> {
   const { userId, name } = opts
   try {
@@ -126,7 +142,9 @@ export async function sendTimesheet(opts: {
       }
     }
 
-    const lines = Object.entries(hours.days)
+    const days = opts.salary && opts.holidays.length ? salaryWeek(opts.start, opts.end, hours.days, opts.holidays, opts.salary.leaveDays, opts.salary.hoursPerDay) : hours.days
+    const paidHours = Math.round(Object.values(days).reduce((s, h) => s + h, 0) * 100) / 100
+    const lines = Object.entries(days)
       .filter(([, h]) => h > 0)
       .map(([date, h]) => ({ date, earningsRateID: opts.earningsRateId, numberOfUnits: h }))
       .concat(holidays.map((date) => ({ date, earningsRateID: opts.holidayRateId!, numberOfUnits: HOLIDAY_HOURS })))
@@ -175,7 +193,7 @@ export async function sendTimesheet(opts: {
       name,
       ok: true,
       hours: hours.total,
-      message: `${hours.total} h${holidays.length ? ` + ${holidays.length * HOLIDAY_HOURS} h public holiday` : ''} sent as a draft${workedHoliday.length ? ' - WORKED ON A PUBLIC HOLIDAY, check the rate and day in lieu in Xero' : ''}${previous ? ' (replaced the earlier one)' : ''}${approved ? ` · ${approved} shift${approved === 1 ? '' : 's'} approved onto jobs` : ''}.`,
+      message: `${paidHours} h${opts.salary && holidays.length ? ' salary' : ''}${holidays.length ? ` + ${holidays.length * HOLIDAY_HOURS} h public holiday` : ''} sent as a draft${workedHoliday.length ? ' - WORKED ON A PUBLIC HOLIDAY, check the rate and day in lieu in Xero' : ''}${previous ? ' (replaced the earlier one)' : ''}${approved ? ` · ${approved} shift${approved === 1 ? '' : 's'} approved onto jobs` : ''}.`,
     }
   } catch (e) {
     return { userId, name, ok: false, message: e instanceof Error ? e.message : 'Failed to send.' }
@@ -213,7 +231,7 @@ export async function sendPeriod(input: {
   const allowed = await canSendLeave()
   const holidays = publicHolidaysIn(input.start, input.end)
   const holidayRate = holidayRateId(rates, conn.holiday_rate_id as string | null)
-  const paid = holidays.length ? await paidHolidays((people ?? []).map((p) => ({ id: p.id as string, role: p.role as string }))) : new Set<string>()
+  const paid = holidays.length ? await paidHolidays((people ?? []).map((p) => p.id as string)) : new Set<string>()
   const results: SendResult[] = []
   for (const link of links ?? []) {
     const userId = link.user_id as string
@@ -228,8 +246,20 @@ export async function sendPeriod(input: {
       results.push(...leave)
       continue
     }
-    const hours =
-      await sendTimesheet({
+    let salary: { leaveDays: string[]; hoursPerDay: number } | null = null
+    if (paid.has(userId) && SALARY_ROLES.includes(roleOf.get(userId) ?? '')) {
+      const { data: rate } = await db
+        .from('staff_hourly_rates')
+        .select('hours_per_week')
+        .eq('user_id', userId)
+        .lte('effective_from', nzTodayDateString())
+        .order('effective_from', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+      const off = (await leaveFor([userId], input.start, input.end)).get(userId)?.statuses.map((s) => s.day) ?? []
+      salary = { leaveDays: off, hoursPerDay: Number(rate?.hours_per_week ?? 40) / 5 || 8 }
+    }
+    const hours = await sendTimesheet({
         userId,
         name,
         employeeId: link.xero_employee_id as string,
@@ -243,6 +273,7 @@ export async function sendPeriod(input: {
         pushedBy: input.pushedBy,
         holidays: paid.has(userId) ? holidays : [],
         holidayRateId: holidayRate,
+        salary,
       })
     if (!(leave.length && /^No hours/.test(hours.message))) results.push(hours)
     results.push(...leave)

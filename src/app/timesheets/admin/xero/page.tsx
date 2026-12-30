@@ -144,7 +144,7 @@ export default async function XeroPayrollPage({
       .eq('period_start', period.start)
     const leave = await leaveFor(onCalendar.map((s) => s.id), period.start, period.end).catch(() => new Map() as Awaited<ReturnType<typeof leaveFor>>)
     const holidays = publicHolidaysIn(period.start, period.end)
-    const paid = holidays.length ? await paidHolidays((people ?? []).filter((x) => onCalendar.some((s) => s.id === x.id)).map((x) => ({ id: x.id as string, role: x.role as string }))) : new Set<string>()
+    const paid = holidays.length ? await paidHolidays(onCalendar.map((s) => s.id)) : new Set<string>()
     const pushedBy = new Map((pushes ?? []).map((p) => [p.user_id as string, p]))
     preview = await Promise.all(
       onCalendar.map(async (s) => {
@@ -159,6 +159,7 @@ export default async function XeroPayrollPage({
           noLunch: h.noLunch,
           openShifts: h.openShifts,
           holidays: paid.has(s.id) ? holidays : [],
+          salary: SALARY_ROLES.includes((people ?? []).find((x) => x.id === s.id)?.role as string),
           leave: leave.get(s.id)?.statuses ?? [],
           sent: p ? { hours: Number(p.hours), at: p.pushed_at as string } : null,
         }
