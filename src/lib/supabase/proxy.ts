@@ -89,12 +89,9 @@ export async function updateSession(request: NextRequest, event?: NextFetchEvent
   let access: AppAccess | null = null;
 
   if (user) {
-    const [profileResult, accessResult] = await Promise.all([
-      supabase
-        .from("profiles")
-        .select("role, is_active")
-        .eq("id", user.id)
-        .maybeSingle<Profile>(),
+    const readProfile = () => supabase.from("profiles").select("role, is_active").eq("id", user.id).maybeSingle<Profile>();
+    const [firstProfile, accessResult] = await Promise.all([
+      readProfile(),
       supabase
         .from("user_app_access")
         .select("timesheets, fleet, orders, jobs, sales, sales_authority, measures, costing, production, order_log, default_app")
@@ -102,17 +99,27 @@ export async function updateSession(request: NextRequest, event?: NextFetchEvent
         .maybeSingle<AppAccess>(),
     ]);
 
-    // A valid auth session with no matching profiles row (deleted profile,
-    // or any transient read failure) would otherwise redirect to /sign-in
-    // below, then right back here next request since the session still
-    // looks valid — an infinite loop with no way out short of manually
-    // clearing cookies. Signing out here breaks that at the source: the
-    // next request has no user, so it resolves to /sign-in cleanly.
-    if (profileResult.error || !profileResult.data) {
-      if (profileResult.error) {
-        console.error("proxy: profile lookup failed for", user.id, profileResult.error.message);
-      }
-      await supabase.auth.signOut();
+    // The database didn't answer: try once more, then ask them to refresh.
+    // Nobody is signed out for it, and nothing is shown without a profile.
+    const profileResult = firstProfile.error ? await readProfile() : firstProfile;
+    if (profileResult.error) {
+      console.error("proxy: profile lookup failed for", user.id, profileResult.error.message);
+      const sorry = new NextResponse("The Hub is having trouble reaching its database. Wait a moment, then refresh the page.", {
+        status: 503,
+        headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "retry-after": "5" },
+      });
+      response.cookies.getAll().forEach((cookie) => sorry.cookies.set(cookie));
+      return sorry;
+    }
+
+    // A valid auth session with no matching profiles row (deleted profile)
+    // would otherwise redirect to /sign-in below, then right back here next
+    // request since the session still looks valid - an infinite loop with no
+    // way out short of manually clearing cookies. Signing out here breaks
+    // that at the source: the next request has no user, so it resolves to
+    // /sign-in cleanly.
+    if (!profileResult.data) {
+      await supabase.auth.signOut({ scope: "local" });
       verifiedUser = null;
     } else {
       profile = profileResult.data;
