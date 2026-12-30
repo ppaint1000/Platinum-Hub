@@ -9,7 +9,7 @@ import { addDays, nzDateKey, nzTodayDateString } from '@/lib/timesheets/formatNZ
 import { currentContractors } from '@/lib/absences/contractors'
 import { publicHolidayOn } from '@/lib/absences/holidays'
 import { canSendLeave, leaveFor, sendLeave, xeroLeaveDays } from './leave'
-import { holidayRateId, payrollNz, SALARY_ROLES, salaryRateId, XERO_ADDS_HOLIDAYS, xeroEarningsRates, xeroEmployees } from './client'
+import { payrollNz, SALARY_ROLES, salaryRateId, xeroEarningsRates, xeroEmployees } from './client'
 
 export type PeriodHours = {
   days: Record<string, number>
@@ -66,8 +66,8 @@ export async function hoursForPeriod(userId: string, start: string, end: string)
   }
 }
 
-// A public holiday not worked is paid as this many hours.
-export const HOLIDAY_HOURS = 8
+// Public holidays are NOT sent: Xero puts its own "Public Holiday" line on
+// each payslip, so sending one as well pays the day twice.
 
 // Weekday public holidays in the period.
 export const publicHolidaysIn = (start: string, end: string) =>
@@ -82,10 +82,9 @@ export async function paidHolidays(ids: string[]): Promise<Set<string>> {
   return new Set(ids.filter((id) => !contractors.has(id)))
 }
 
-// Someone on salary has no hours in the Hub, and a Xero timesheet takes the
-// place of their usual pay. So in a week with a public holiday their other
-// weekdays go on it as salary, with the holiday as its own line: the pay is
-// the same, split up. Leave days are left out - they go as leave.
+// Someone on salary has no hours in the Hub but is paid from a Xero timesheet
+// like everyone else, so their usual weekdays go on it as salary. Public
+// holidays and leave are left out - Xero pays those on their own lines.
 export function salaryWeek(start: string, end: string, worked: Record<string, number>, holidays: string[], leaveDays: string[], hoursPerDay: number): Record<string, number> {
   const out = { ...worked }
   for (const d of periodDates(start, end)) {
@@ -111,9 +110,8 @@ export async function sendTimesheet(opts: {
   start: string
   end: string
   pushedBy: string
-  // Public holidays to pay, and the pay item they go on.
+  // Weekday public holidays, which Xero pays by itself.
   holidays: string[]
-  holidayRateId: string | null
   // On salary: their leave days and usual hours a day (see salaryWeek).
   salary: { leaveDays: string[]; hoursPerDay: number } | null
   // Days Xero already has leave on.
@@ -126,9 +124,7 @@ export async function sendTimesheet(opts: {
     const clash = opts.inXero.filter((d) => hours.days[d])
     if (clash.length)
       return { userId, name, ok: false, message: `Nothing sent - Xero already has leave on ${clash.map(shortDay).join(', ')}, but the Hub has hours that day. Take out whichever is wrong, then send again.` }
-    const holidays = opts.holidays.filter((d) => !hours.days[d])
     const workedHoliday = opts.holidays.filter((d) => hours.days[d])
-    if (holidays.length && !opts.holidayRateId) return { userId, name, ok: false, message: 'Choose the pay item for public holidays first - nothing sent.' }
 
     const db = createAdminClient()
     const { data: previous } = await db
@@ -148,20 +144,14 @@ export async function sendTimesheet(opts: {
         // Deleted in Xero already - just send a new one.
       }
     }
-    if (hours.total <= 0 && !holidays.length) {
-      if (!previous) return { userId, name, ok: false, message: 'No hours in this pay period - nothing sent.' }
-      // The earlier draft (just a public holiday, say) has been taken out.
-      await db.from('xero_timesheet_pushes').delete().eq('user_id', userId).eq('period_start', opts.start)
-      return { userId, name, ok: true, hours: 0, message: 'Earlier draft timesheet taken out of Xero - no hours to send.' }
-    }
-
-    const days = opts.salary && opts.holidays.length ? salaryWeek(opts.start, opts.end, hours.days, opts.holidays, opts.salary.leaveDays, opts.salary.hoursPerDay) : hours.days
+    const days = opts.salary ? salaryWeek(opts.start, opts.end, hours.days, opts.holidays, opts.salary.leaveDays, opts.salary.hoursPerDay) : hours.days
     const paidHours = Math.round(Object.values(days).reduce((s, h) => s + h, 0) * 100) / 100
     const lines = Object.entries(days)
       .filter(([, h]) => h > 0)
       .map(([date, h]) => ({ date, earningsRateID: opts.earningsRateId, numberOfUnits: h }))
-      .concat(holidays.map((date) => ({ date, earningsRateID: opts.holidayRateId!, numberOfUnits: HOLIDAY_HOURS })))
       .sort((a, b) => a.date.localeCompare(b.date))
+    // Nobody's hours: a 0 h timesheet, or Xero could pay their usual week.
+    if (!lines.length) lines.push({ date: opts.start, earningsRateID: opts.earningsRateId, numberOfUnits: 0 })
     const created = await payrollNz<{ timesheet: { timesheetID: string; totalHours: number } }>('/Timesheets', {
       method: 'POST',
       body: {
@@ -206,7 +196,7 @@ export async function sendTimesheet(opts: {
       name,
       ok: true,
       hours: hours.total,
-      message: `${paidHours} h${opts.salary && holidays.length ? ' salary' : ''}${holidays.length ? ` + ${holidays.length * HOLIDAY_HOURS} h public holiday` : ''} sent as a draft${workedHoliday.length ? ' - WORKED ON A PUBLIC HOLIDAY, check the rate and day in lieu in Xero' : ''}${previous ? ' (replaced the earlier one)' : ''}${approved ? ` · ${approved} shift${approved === 1 ? '' : 's'} approved onto jobs` : ''}.`,
+      message: `${paidHours} h${opts.salary ? ' salary' : ''} sent as a draft${workedHoliday.length ? ' - WORKED ON A PUBLIC HOLIDAY, check the rate and day in lieu in Xero' : ''}${previous ? ' (replaced the earlier one)' : ''}${approved ? ` · ${approved} shift${approved === 1 ? '' : 's'} approved onto jobs` : ''}.`,
     }
   } catch (e) {
     return { userId, name, ok: false, message: e instanceof Error ? e.message : 'Failed to send.' }
@@ -242,9 +232,7 @@ export async function sendPeriod(input: {
   const alreadySent = new Set((sent ?? []).map((s) => s.user_id as string))
 
   const allowed = await canSendLeave()
-  const holidayRate = holidayRateId(rates, conn.holiday_rate_id as string | null)
-  const holidays = holidayRate === XERO_ADDS_HOLIDAYS ? [] : publicHolidaysIn(input.start, input.end)
-  const paid = holidays.length ? await paidHolidays((people ?? []).map((p) => p.id as string)) : new Set<string>()
+  const holidays = publicHolidaysIn(input.start, input.end)
   const results: SendResult[] = []
   for (const link of links ?? []) {
     const userId = link.user_id as string
@@ -268,7 +256,7 @@ export async function sendPeriod(input: {
       continue
     }
     let salary: { leaveDays: string[]; hoursPerDay: number } | null = null
-    if (paid.has(userId) && SALARY_ROLES.includes(roleOf.get(userId) ?? '')) {
+    if (SALARY_ROLES.includes(roleOf.get(userId) ?? '')) {
       const { data: rate } = await db
         .from('staff_hourly_rates')
         .select('hours_per_week')
@@ -292,12 +280,11 @@ export async function sendPeriod(input: {
         start: input.start,
         end: input.end,
         pushedBy: input.pushedBy,
-        holidays: paid.has(userId) ? holidays : [],
-        holidayRateId: holidayRate,
+        holidays,
         salary,
         inXero,
       })
-    if (!(leave.length && /^No hours/.test(hours.message))) results.push(hours)
+    results.push(hours)
     results.push(...leave)
   }
   return { results }

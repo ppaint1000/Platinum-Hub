@@ -4,7 +4,7 @@
 // go on, who's who in Xero, and sending the pay period.
 import { useMemo, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
-import { saveEmployeeLinksAction, sendTimesheetsAction, setEarningsRateAction, setHolidayRateAction } from './actions'
+import { saveEmployeeLinksAction, sendTimesheetsAction, setEarningsRateAction } from './actions'
 import type { SendResult } from '@/lib/xero/timesheets'
 import { LEAVE_LABEL, type LeaveStatus } from '@/lib/xero/leavePlan'
 import { formatNZDay } from '@/lib/timesheets/formatNZ'
@@ -18,7 +18,7 @@ export type PreviewRow = {
   noLunch: string[]
   openShifts: number
   leave: LeaveStatus[]
-  // Public holidays they're paid for (8 h each) unless they worked them.
+  // Public holidays - Xero adds these itself, they're only shown here.
   holidays: string[]
   // Days with hours here and leave in Xero - would be paid twice.
   clash: string[]
@@ -38,15 +38,12 @@ type Props = {
   employees: { id: string; name: string; calendarId: string | null }[]
   rates: { id: string; name: string; type: string }[]
   rateId: string | null
-  holidayRateId: string | null
   calendarId: string | null
   period: { start: string; end: string } | null
   dates: string[]
   preview: PreviewRow[]
 }
 
-// Hours or leave to go across.
-const toSend = (r: PreviewRow) => r.total > 0 || r.holidays.length > 0 || !!r.sent || r.leave.some((l) => l.state === 'ready')
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z]/g, '')
 const words = (s: string) => s.toLowerCase().split(/[^a-z]+/).filter(Boolean)
 
@@ -115,9 +112,7 @@ export function XeroPayrollPanel(p: Props) {
   // Ordinary hours is the usual pay item.
   const defaultRate = p.rateId ?? p.rates.find((r) => /ordinary/i.test(r.name) || r.type === 'OrdinaryEarnings')?.id ?? ''
   const [rate, setRate] = useState(defaultRate)
-  const [holidayRate, setHolidayRate] = useState(p.holidayRateId ?? '')
-  const holidayDue = p.preview.some((r) => r.holidays.some((d) => !r.days[d]))
-  const [chosen, setChosen] = useState<Set<string>>(() => new Set(p.preview.filter(toSend).map((r) => r.userId)))
+  const [chosen, setChosen] = useState<Set<string>>(() => new Set(p.preview.map((r) => r.userId)))
 
   const run = (fn: () => Promise<{ error?: string }>, ok: string) => {
     setMessage('')
@@ -172,36 +167,12 @@ export function XeroPayrollPanel(p: Props) {
             </button>
           )}
         </div>
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <label className="flex w-full max-w-sm flex-col gap-1 text-sm">
-            Public holidays not worked (8 h a day, all employees)
-            <select value={holidayRate} onChange={(e) => setHolidayRate(e.target.value)} className={`${select} ${holidayRate ? '' : 'border-amber-400 bg-amber-50'}`}>
-              <option value="">Choose…</option>
-              <option value="none">Don&apos;t send - Xero adds them itself</option>
-              {p.rates.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.name}
-                  {p.rates.filter((x) => x.name === r.name).length > 1 ? ` (${r.type.replace(/([a-z])([A-Z])/g, '$1 $2')}, ${r.id.slice(0, 4)})` : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-          {holidayRate !== (p.holidayRateId ?? '') && (
-            <button
-              disabled={pending || !holidayRate}
-              onClick={() => run(() => setHolidayRateAction(holidayRate), 'Public holiday pay item saved.')}
-              className="self-end rounded-md bg-black px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
-            >
-              Save
-            </button>
-          )}
-        </div>
       </section>
 
       <section className={box}>
         <h2 className="mb-1 font-semibold">Hours for this pay period</h2>
         <p className="mb-3 text-sm text-black/60">
-          Payable hours per day, rounded the same as the Timesheet Report with lunch breaks taken off. Unfinished shifts aren&apos;t counted. Leave from Timesheet Check goes too, if they have enough left.
+          Payable hours per day, rounded the same as the Timesheet Report with lunch breaks taken off. Unfinished shifts aren&apos;t counted. Leave from Timesheet Check goes too, if they have enough left. Xero adds public holidays itself.
         </p>
         {p.preview.some((r) => r.leaveUnread) && <p className="mb-3 text-sm text-amber-800">Couldn&apos;t read the leave in Xero just now. It&apos;s checked again when you send.</p>}
         {p.preview.length === 0 ? (
@@ -230,7 +201,6 @@ export function XeroPayrollPanel(p: Props) {
                         <input
                           type="checkbox"
                           checked={chosen.has(r.userId)}
-                          disabled={!toSend(r) && !r.sent}
                           onChange={(e) => {
                             const next = new Set(chosen)
                             if (e.target.checked) next.add(r.userId)
@@ -256,7 +226,7 @@ export function XeroPayrollPanel(p: Props) {
                         {r.clash.length > 0 && (
                           <span className="block text-xs font-semibold text-red-700">Xero already has leave on {r.clash.map(dayLabel).join(', ')} but there are hours here - won&apos;t send until one is taken out</span>
                         )}
-                        {r.salary && r.holidays.length > 0 && <span className="block text-xs text-black/60">Salary - usual days go as salary, the holiday on its own line</span>}
+                        {r.salary && <span className="block text-xs text-black/60">Salary</span>}
                         {r.holidays.some((d) => r.days[d]) && (
                           <span className="block text-xs font-semibold text-red-700">Worked on a public holiday - check the rate and day in lieu in Xero</span>
                         )}
@@ -293,8 +263,8 @@ export function XeroPayrollPanel(p: Props) {
                           ) : r.salaryDays[d] ? (
                             <span title="Salary">{r.salaryDays[d]}</span>
                           ) : r.holidays.includes(d) ? (
-                            <span title="Public holiday - 8 hours" className="text-sky-800">
-                              8 PH
+                            <span title="Public holiday - Xero adds this itself" className="text-xs text-black/50">
+                              Holiday
                             </span>
                           ) : r.leave.some((l) => l.day === d) ? (
                             r.leave
@@ -310,9 +280,9 @@ export function XeroPayrollPanel(p: Props) {
                           )}
                         </td>
                       ))}
-                      <td className="px-2 py-2 text-right font-semibold tabular-nums">{(r.salary && r.holidays.length ? Object.values(r.salaryDays).reduce((s, n) => s + n, 0) : r.total) + r.holidays.filter((d) => !r.days[d]).length * 8}</td>
+                      <td className="px-2 py-2 text-right font-semibold tabular-nums">{r.salary ? Object.values(r.salaryDays).reduce((s, n) => s + n, 0) : r.total}</td>
                       <td className="py-2 pl-2 text-xs text-black/60">
-                        {r.sent ? `Sent ${r.sent.hours} h${r.holidays.length ? ' + PH' : ''} ${formatNZDay(r.sent.at, { day: 'numeric', month: 'short' })}` : '—'}
+                        {r.sent ? `Sent${r.salary ? '' : ` ${r.sent.hours} h`} ${formatNZDay(r.sent.at, { day: 'numeric', month: 'short' })}` : '—'}
                       </td>
                     </tr>
                   ))}
@@ -322,13 +292,13 @@ export function XeroPayrollPanel(p: Props) {
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <button
                 onClick={send}
-                disabled={pending || chosen.size === 0 || !rate || (holidayDue && !p.holidayRateId)}
+                disabled={pending || chosen.size === 0 || !rate}
                 className="rounded-md bg-[#13B5EA] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
               >
                 {pending ? 'Sending…' : `Send ${chosen.size} ${chosen.size === 1 ? 'person' : 'people'} to Xero`}
               </button>
               <span className="text-xs text-black/60">
-                {!rate ? 'Choose the pay item first. ' : holidayDue && !p.holidayRateId ? 'Choose and save the public holiday pay item first. ' : ''}Sending again replaces the draft in Xero; approved ones are left alone.
+                {!rate ? 'Choose the pay item first. ' : ''}Sending again replaces the draft in Xero; approved ones are left alone.
               </span>
             </div>
           </>

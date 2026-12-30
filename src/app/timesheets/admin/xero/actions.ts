@@ -61,17 +61,6 @@ export async function setEarningsRateAction(id: string, name: string) {
   return {}
 }
 
-export async function setHolidayRateAction(id: string) {
-  await admin()
-  const { error } = await createAdminClient()
-    .from('xero_connection')
-    .update({ holiday_rate_id: id || null, updated_at: new Date().toISOString() })
-    .eq('id', 1)
-  if (error) return { error: error.message }
-  revalidatePath('/timesheets/admin/xero')
-  return {}
-}
-
 export async function sendTimesheetsAction(input: {
   calendarId: string
   start: string
