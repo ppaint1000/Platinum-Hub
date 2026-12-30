@@ -265,6 +265,47 @@ export async function syncTimesheetFiles(weekEnding: string): Promise<{ added: n
         got.add(key);
         added++;
       }
+      // Subcontractors who invoice from their own Xero: the PDF is attached.
+      // Xero sends every supplier's invoices from one address, so only
+      // subcontractors are filed (see subcontractorNames).
+      const viaXero = (await client.search({ gmraw: `from:post.xero.com subject:invoice has:attachment after:${from} before:${to} -in:spam -in:trash` }, { uid: true })) || [];
+      const subs = viaXero.length ? await subcontractorNames(db) : [];
+      for (const msg of subs.length ? await client.fetchAll(viaXero, { envelope: true, bodyStructure: true, uid: true }, { uid: true }) : []) {
+        const business = subs.find((n) => plainName(n) === plainName(msg.envelope?.from?.[0]?.name ?? ""));
+        const number = /invoice\s+#?\s*([\w-]*\d[\w-]*)/i.exec(msg.envelope?.subject ?? "")?.[1];
+        const part = attachmentParts(msg.bodyStructure).find((x) => extOf(x.dispositionParameters?.filename ?? x.parameters?.name ?? "") === "pdf");
+        if (!business || !number || !part) continue;
+        // Sent again under the same number: once is enough.
+        const key = `invoice-${safeName(number)}-${safeName(business).slice(0, 40)}`;
+        if (got.has(key)) continue;
+        if (Date.now() - started > SYNC_MS) {
+          more = true;
+          continue;
+        }
+        const dl = await client.download(String(msg.uid), part.part!, { uid: true, chunkSize: CHUNK });
+        if (!("content" in dl) || !dl.content) continue;
+        const chunks: Buffer[] = [];
+        for await (const chunk of dl.content) chunks.push(Buffer.from(chunk));
+        const pdf = Buffer.concat(chunks);
+        if (pdf.subarray(0, 4).toString() !== "%PDF") continue;
+        const path = `${weekEnding}/other/${key.replace(/[^\w-]+/g, "_")}.pdf`;
+        const up = await db.storage.from(BUCKET).upload(path, pdf, { contentType: MIME.pdf, upsert: true });
+        if (up.error) throw new Error(`Couldn't store invoice ${number}: ${up.error.message}`);
+        const { error } = await db.from("timesheet_files").upsert(
+          {
+            week_ending: weekEnding,
+            sender_name: business,
+            source_key: key,
+            original_name: `${safeName(business)} invoice week ending ${weekEndingLabel(weekEnding)} ${safeName(number)}.pdf`,
+            mime_type: MIME.pdf,
+            path,
+          },
+          { onConflict: "week_ending,source_key", ignoreDuplicates: true },
+        );
+        if (error) throw new Error(error.message);
+        got.add(key);
+        added++;
+      }
     } finally {
       lock.release();
     }
@@ -272,6 +313,22 @@ export async function syncTimesheetFiles(weekEnding: string): Promise<{ added: n
     await client.logout().catch(() => undefined);
   }
   return { added, more };
+}
+
+// "Smith & Co" and "Smith and Co Ltd" are the same.
+const plainName = (s: string) =>
+  s.toLowerCase().replace(/&/g, " and ").replace(/\b(limited|ltd)\b/g, "").replace(/[^a-z0-9]+/g, "");
+
+// Suppliers with an invoice under Subcontractors on a job (Supplier invoices).
+async function subcontractorNames(db: ReturnType<typeof createAdminClient>): Promise<string[]> {
+  const { data: cats } = await db.from("job_categories").select("id").ilike("label", "subcontractor%");
+  if (!cats?.length) return [];
+  const { data: lines } = await db.from("supplier_invoice_lines").select("invoice_id").in("category_id", cats.map((c) => c.id as string));
+  if (!lines?.length) return [];
+  const { data: invoices } = await db.from("supplier_invoices").select("supplier_id").in("id", [...new Set(lines.map((l) => l.invoice_id as string))]);
+  if (!invoices?.length) return [];
+  const { data: suppliers } = await db.from("suppliers").select("name").in("id", [...new Set(invoices.map((i) => i.supplier_id as string))]);
+  return (suppliers ?? []).map((s) => s.name as string);
 }
 
 // The PDF behind an Invoice Simple email's link, or null if it can't be had.
