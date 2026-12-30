@@ -6,6 +6,8 @@ import { getCurrentProfile } from '@/lib/supabase/profile'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { addDays } from '@/lib/timesheets/formatNZ'
+import { DAY_OFF, type DayOffValue } from '@/lib/timesheets/dayOff'
+import { recordChange, shiftsOn, type Shift } from '@/lib/timesheets/checkChanges'
 import { applyDay } from '@/lib/timesheets/applyDay'
 import { isTime } from '@/lib/timesheets/sheetCompare'
 import { hoursForPeriod } from '@/lib/xero/timesheets'
@@ -113,7 +115,9 @@ export async function tickAllAction(userIds: string[], week: string): Promise<Re
   return { message: `${userIds.length} ticked.` }
 }
 
-export type DayEdit = { date: string; start: string; finish: string; lunch: number; siteId: string | null }
+// remove = take the day's shifts out of the Hub. keep = leave the times alone
+// and only save the comment.
+export type DayEdit = { date: string; start: string; finish: string; lunch: number; siteId: string | null; comment: string; remove: boolean; keep: boolean }
 
 // Save the days that were changed into the Hub, then tick the person. If a
 // day can't be saved the others still are, and the person isn't ticked.
@@ -124,7 +128,8 @@ export async function saveDaysAction(userId: string, week: string, edits: DayEdi
   const db = createAdminClient()
   const problems: string[] = []
   for (const e of edits) {
-    const problem = await applyDay(supabase, { ...e, userId })
+    const comment = e.comment.trim().slice(0, 500) || null
+    const problem = e.remove ? await removeDay(supabase, userId, e.date, comment, profile.id) : await changeDay(supabase, { ...e, userId, comment }, profile.id)
     if (problem) problems.push(`${new Date(`${e.date}T00:00:00Z`).toLocaleDateString('en-NZ', { weekday: 'long', timeZone: 'UTC' })}: ${problem}`)
     // Remember which job that place of work means.
     else if (e.siteId) await db.from('timesheet_sheet_days').update({ site_id: e.siteId }).eq('user_id', userId).eq('day', e.date)
@@ -137,6 +142,93 @@ export async function saveDaysAction(userId: string, week: string, edits: DayEdi
   revalidatePath('/timesheets/admin/reports')
   revalidatePath('/jobs', 'layout')
   return problems.length ? { error: problems.join(' ') } : { message: 'Saved to the Hub.' }
+}
+
+type Db = Awaited<ReturnType<typeof createClient>>
+
+async function changeDay(db: Db, e: Omit<DayEdit, 'comment'> & { userId: string; comment: string | null }, by: string): Promise<string | null> {
+  const before = await shiftsOn(db, e.userId, e.date)
+  if (before.error) return before.error
+  if (!e.keep) {
+    const problem = await applyDay(db, e)
+    if (problem) return problem
+  } else if (!e.comment) return null
+  const after = await shiftsOn(db, e.userId, e.date)
+  const kind = e.keep ? 'comment' : before.shifts.length ? 'changed' : 'added'
+  const { error } = await recordChange({ userId: e.userId, day: e.date, kind, before: before.shifts, after: after.shifts, comment: e.comment, by })
+  return error ? `${e.keep ? '' : 'the times were saved, but '}the comment wasn't (${error}).` : null
+}
+
+// The copy is saved first: nothing is deleted without one.
+async function removeDay(db: Db, userId: string, day: string, comment: string | null, by: string): Promise<string | null> {
+  const { shifts, error } = await shiftsOn(db, userId, day)
+  if (error) return error
+  if (!shifts.length) return 'there is nothing in the Hub to remove.'
+  const saved = await recordChange({ userId, day, kind: 'removed', before: shifts, after: [], comment, by })
+  if (saved.error) return `not removed (${saved.error}).`
+  const { data, error: deleteError } = await db.from('timesheet_entries').delete().in('id', shifts.map((s) => s.id)).select('id')
+  if (!deleteError && data?.length === shifts.length) return null
+  if (!data?.length) await createAdminClient().from('timesheet_check_changes').delete().eq('id', saved.id!)
+  return deleteError?.message ?? "the shifts couldn't all be removed - check the Timesheet Report."
+}
+
+// Why someone has no hours on a day: saved as the day's absence. null clears
+// it - back to "needs a reason" if the 9am check raised it.
+export async function setDayOffAction(userId: string, week: string, day: string, value: DayOffValue | null, text: string): Promise<Result> {
+  const profile = await admin()
+  if (!isSunday(week) || !inWeek(day, week)) return { error: 'That day is outside this week.' }
+  const db = createAdminClient()
+  const { data: existing, error: readError } = await db
+    .from('absences')
+    .select('id, flagged_by_check')
+    .eq('user_id', userId)
+    .eq('absence_date', day)
+    .maybeSingle<{ id: string; flagged_by_check: boolean }>()
+  if (readError) return { error: readError.message }
+  const now = new Date().toISOString()
+  let error
+  if (value) {
+    const pick = DAY_OFF.find((d) => d.value === value)
+    const reason = value === 'other' ? text.trim().slice(0, 200) : pick?.label
+    if (!pick || !reason) return { error: 'Type the reason.' }
+    const row = { absence_type: pick.type, reason, recorded_by: profile.id, recorded_at: now, dismissed_at: null }
+    ;({ error } = existing
+      ? await db.from('absences').update(row).eq('id', existing.id)
+      : await db.from('absences').insert({ ...row, user_id: userId, absence_date: day, flagged_by_check: false }))
+  } else if (existing) {
+    ;({ error } = await db
+      .from('absences')
+      .update(existing.flagged_by_check ? { absence_type: null, reason: null, recorded_by: null, recorded_at: null } : { dismissed_at: now })
+      .eq('id', existing.id))
+  }
+  if (error) return { error: error.message }
+  revalidatePath(PAGE)
+  revalidatePath('/absences')
+  revalidatePath('/dashboard')
+  return {}
+}
+
+// Put back what was removed, exactly as it was.
+export async function putBackAction(changeId: string): Promise<Result> {
+  const profile = await admin()
+  const { data: change } = await createAdminClient()
+    .from('timesheet_check_changes')
+    .select('user_id, day, before')
+    .eq('id', changeId)
+    .eq('kind', 'removed')
+    .maybeSingle<{ user_id: string; day: string; before: Shift[] }>()
+  if (!change?.before?.length) return { error: "Couldn't find what was removed - refresh the page." }
+  const supabase = await createClient()
+  const now = await shiftsOn(supabase, change.user_id, change.day)
+  if (now.error) return { error: now.error }
+  if (now.shifts.length) return { error: 'That day already has times in the Hub.' }
+  const { error } = await supabase.from('timesheet_entries').insert(change.before)
+  if (error) return { error: error.message }
+  await recordChange({ userId: change.user_id, day: change.day, kind: 'restored', before: [], after: change.before, comment: null, by: profile.id })
+  revalidatePath(PAGE)
+  revalidatePath('/timesheets/admin/reports')
+  revalidatePath('/jobs', 'layout')
+  return { message: 'Put back.' }
 }
 
 // What's written on the week's timesheets, read by Claude, as

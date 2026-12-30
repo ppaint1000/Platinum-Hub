@@ -5,6 +5,7 @@ import { groupByDayAndStaff, groupByDayAndSite } from '@/lib/timesheets/reportGr
 import { applyPayRounding } from '@/lib/timesheets/payroll'
 import { requireAdmin } from '@/lib/timesheets/authGuards'
 import { formatHoursClock, formatNZDateTime, nzDateKey } from '@/lib/timesheets/formatNZ'
+import { changesBetween } from '@/lib/timesheets/checkChanges'
 import { WeeklyReportPanel } from './weekly-report-panel'
 import { getPreviousWeekRange, getThisWeekRange } from '@/lib/timesheets/email/weeklyReport'
 
@@ -22,7 +23,7 @@ export default async function ReportsPage({
   const siteId = typeof sp.siteId === 'string' ? sp.siteId : ''
 
   const supabase = await createClient()
-  const [{ data: crew }, { data: sites }, entries, { data: settings }, dailySiteTotals, dailyStaffTotals] =
+  const [{ data: crew }, { data: sites }, entries, { data: settings }, dailySiteTotals, dailyStaffTotals, changes] =
     await Promise.all([
       supabase.from('profiles').select('id, full_name').order('full_name'),
       supabase.from('sites').select('id, name').order('name'),
@@ -30,6 +31,7 @@ export default async function ReportsPage({
       supabase.from('app_settings').select('weekly_report_enabled').eq('id', true).single(),
       siteId ? groupByDayAndStaff({ from, to, userId, siteId }) : Promise.resolve([]),
       userId ? groupByDayAndSite({ from, to, userId, siteId }) : Promise.resolve([]),
+      changesBetween(from, to, userId || undefined),
     ])
 
   const selectedSiteName = siteId ? (sites ?? []).find((s) => s.id === siteId)?.name : undefined
@@ -351,6 +353,39 @@ export default async function ReportsPage({
           </tbody>
         </table>
       </div>
+
+      {changes.length > 0 && (
+        <div className="space-y-2">
+          <h2 className="font-medium">Office changes and comments</h2>
+          <p className="text-sm text-black/60">Made on Timesheet Check. Staff don&apos;t see these.</p>
+          <div className="overflow-x-auto rounded-lg border border-black/10">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-black/10 bg-black/5">
+                <tr>
+                  <th className="p-3">Day</th>
+                  <th className="p-3">Staff</th>
+                  <th className="p-3">What changed</th>
+                  <th className="p-3">Comment</th>
+                  <th className="p-3">By</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-black/10">
+                {[...changes].reverse().map((c) => (
+                  <tr key={c.id}>
+                    <td className="p-3 whitespace-nowrap">{c.day}</td>
+                    <td className="p-3">{c.person}</td>
+                    <td className="p-3">{c.kind === 'comment' ? '—' : c.kind === 'restored' ? `Put back: ${c.summary}` : c.summary}</td>
+                    <td className="p-3">{c.comment ?? ''}</td>
+                    <td className="p-3">
+                      {c.by}, {formatNZDateTime(c.at)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

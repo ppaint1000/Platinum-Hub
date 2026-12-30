@@ -8,24 +8,39 @@ import Link from 'next/link'
 import { dayDifferences, isTime, sheetHours, type HubDay, type SheetDay } from '@/lib/timesheets/sheetCompare'
 import type { WeekFile } from '@/lib/timesheets/timesheetPhotos'
 import type { ServerState } from '@/lib/timesheets/serverLink'
-import { answerServerAction, assignFileAction, dismissFileAction, getTimesheetsAction, saveDaysAction, saveReadingsAction, setCheckedAction, tickAllAction, type DayEdit } from './actions'
+import type { Change } from '@/lib/timesheets/checkChanges'
+import type { DayOff } from '@/lib/timesheets/dayOff'
+import { DayOffPicker } from './day-off-picker'
+import { answerServerAction, assignFileAction, dismissFileAction, putBackAction, getTimesheetsAction, saveDaysAction, saveReadingsAction, setCheckedAction, setDayOffAction, tickAllAction, type DayEdit } from './actions'
 import { SaveToFolder } from './save-to-folder'
 
 export type CheckPerson = {
   id: string
   name: string
   noClock: boolean
+  salary: boolean
   onPayroll: boolean
   total: number
   ticked: boolean
   changedSinceTick: boolean
   sentHours: number | null
   files: WeekFile[]
-  days: { date: string; hub: HubDay | null; sheet: SheetDay | null }[]
+  // removed = the office took this day's times out here
+  days: { date: string; hub: HubDay | null; sheet: SheetDay | null; log: Change[]; removed: boolean; off: DayOff | null; holiday: string | null }[]
 }
 type Site = { id: string; name: string }
 
 const DAY = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+const KIND = { added: 'Added', changed: 'Changed', removed: 'Removed', restored: 'Put back', comment: 'Comment' }
+type Day = CheckPerson['days'][number]
+const wrote = (d: Day) => !!d.sheet && isTime(d.sheet.start) && isTime(d.sheet.finish)
+// A working day with no hours: nothing in the Hub, and none on the sheet
+// (or the office took them out).
+const isMissing = (d: Day, today: string) => {
+  const dow = new Date(`${d.date}T00:00:00Z`).getUTCDay()
+  return !d.hub && (d.removed || !wrote(d)) && d.date <= today && dow !== 0 && dow !== 6 && !d.holiday
+}
+const diffsOf = (d: Day) => (d.removed || (d.off && !d.hub && !wrote(d)) ? [] : dayDifferences(d.sheet, d.hub))
 const h = (n: number) => `${Math.round(n * 100) / 100} h`
 const input = 'rounded-md border border-black/25 bg-white text-black px-2 py-1.5 text-sm tabular-nums'
 
@@ -67,7 +82,7 @@ export function CheckList(p: {
   const unknown = p.files.filter((f) => !f.userId && !f.other)
   const extras = p.files.filter((f) => f.other)
   const done = payroll.filter((x) => x.ticked).length
-  const ready = p.people.filter((x) => !x.ticked && agrees(x))
+  const ready = p.people.filter((x) => !x.ticked && agrees(x, p.today))
   const anySent = p.people.some((x) => x.sentHours !== null)
   const resend = p.people.some((x) => x.sentHours !== null && Math.abs(x.sentHours - x.total) >= 0.01)
   const card = (x: CheckPerson) => <PersonCard key={x.id} person={x} week={p.week} today={p.today} sites={p.sites} />
@@ -174,7 +189,8 @@ export function CheckList(p: {
 }
 
 // The timesheet has been read and every day matches the Hub.
-const agrees = (x: CheckPerson) => x.days.some((d) => d.sheet) && x.days.every((d) => dayDifferences(d.sheet, d.hub).length === 0)
+const agrees = (x: CheckPerson, today: string) =>
+  x.days.some((d) => d.sheet) && x.days.every((d) => diffsOf(d).length === 0 && !(x.onPayroll && !x.salary && isMissing(d, today) && !d.off))
 
 function PersonCard({ person, week, today, sites }: { person: CheckPerson; week: string; today: string; sites: Site[] }) {
   const router = useRouter()
@@ -184,13 +200,16 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
   const [showAll, setShowAll] = useState(false)
   const [edits, setEdits] = useState<Record<string, DayEdit>>({})
 
-  const rows = person.days.map((d) => ({ ...d, diffs: dayDifferences(d.sheet, d.hub) }))
+  const rows = person.days.map((d) => ({ ...d, diffs: diffsOf(d), missing: isMissing(d, today) }))
   const hasSheet = rows.some((r) => r.sheet)
   // Without a reading there's nothing to compare, only the Hub to look at.
   const issues = rows.filter((r) => (hasSheet || r.hub?.open ? r.diffs.length > 0 : false))
   const sheetTotal = rows.reduce((s, r) => s + (r.sheet ? sheetHours(r.sheet) : 0), 0)
   // Days on the sheet that aren't in the Hub at all (staff who don't clock).
-  const toAdd = rows.filter((r) => !r.hub && r.sheet && isTime(r.sheet.start) && isTime(r.sheet.finish))
+  const toAdd = rows.filter((r) => !r.hub && !r.removed && r.sheet && isTime(r.sheet.start) && isTime(r.sheet.finish))
+  // Days off with no reason recorded. Contractors and salaried staff don't need one.
+  const noReason = rows.filter((r) => r.missing && !r.off && person.onPayroll && !person.salary)
+  const offDays = rows.filter((r) => r.off && !r.hub)
   const mustAdd = person.noClock && toAdd.length > 0
 
   // Start from what's on the timesheet where it differs, else from the Hub.
@@ -202,16 +221,23 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
       finish: s?.finish ?? r.hub?.finish ?? '',
       lunch: s?.lunch ?? r.hub?.lunch ?? 30,
       siteId: r.hub ? null : r.sheet?.siteId ?? null,
+      comment: '',
+      remove: false,
+      keep: false,
     }
   }
   const open = editing || mustAdd
   const valueOf = (r: (typeof rows)[number]) => edits[r.date] ?? startEdit(r)
   const isChanged = (r: (typeof rows)[number]) => {
     const v = valueOf(r)
+    if (v.remove) return true
     if (!v.start && !v.finish) return false
     return !r.hub || v.start !== r.hub.start || v.finish !== r.hub.finish || v.lunch !== r.hub.lunch
   }
-  const changed = open ? rows.filter((r) => r.date <= today && isChanged(r)) : []
+  // Only days whose boxes are on screen can be saved.
+  const canEdit = (r: (typeof rows)[number]) => r.date <= today && (editing || (mustAdd && toAdd.includes(r)))
+  const changed = open ? rows.filter((r) => canEdit(r) && (isChanged(r) || valueOf(r).comment.trim())) : []
+  const needsJob = changed.some((r) => !r.hub && isChanged(r) && !valueOf(r).siteId)
   const set = (r: (typeof rows)[number], patch: Partial<DayEdit>) => setEdits({ ...edits, [r.date]: { ...valueOf(r), ...patch } })
 
   // Picking a job also fills the other new days at the same place of work.
@@ -239,11 +265,23 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
     })
   }
 
+  // Saves one thing on its own, without closing or clearing the times being edited.
+  const save = (fn: () => Promise<{ error?: string }>) => {
+    setError('')
+    start(async () => {
+      const r = await fn()
+      if (r.error) setError(r.error)
+      router.refresh()
+    })
+  }
+
   // Only the days that need a look, unless they're all asked for.
   const listed = rows.filter((r) => {
     if (editing) return r.hub || r.sheet || r.date <= today
-    if (showAll) return r.hub || r.sheet
-    return !person.ticked && (issues.includes(r) || (mustAdd && toAdd.includes(r)))
+    if (showAll) return r.hub || r.sheet || r.log.length > 0
+    // What the office changed or said stays in view.
+    if (r.log.length) return true
+    return !person.ticked && (noReason.includes(r) || offDays.includes(r) || (person.salary && r.missing) || issues.includes(r) || (mustAdd && toAdd.includes(r)))
   })
 
   const status = person.ticked
@@ -252,11 +290,17 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
       ? { text: `${toAdd.length} day${toAdd.length === 1 ? '' : 's'} to add to the Hub`, cls: 'bg-amber-100 text-amber-900' }
       : issues.length
         ? { text: `${issues.length} day${issues.length === 1 ? '' : 's'} to look at`, cls: 'bg-red-100 text-red-900' }
-        : hasSheet
-          ? { text: 'Sheet and Hub agree', cls: 'bg-green-50 text-green-900' }
-          : person.files.length
-            ? { text: 'Sheet not read yet', cls: 'bg-black/5 text-black/70' }
-            : { text: person.total || person.noClock ? 'No timesheet emailed' : 'No timesheet, no hours', cls: 'bg-black/5 text-black/70' }
+        : noReason.length
+          ? { text: `${noReason.length} day${noReason.length === 1 ? '' : 's'} with no reason`, cls: 'bg-amber-100 text-amber-900' }
+          : person.salary && !person.total
+            ? { text: 'Salary', cls: 'bg-black/5 text-black/70' }
+            : hasSheet
+              ? { text: 'Sheet and Hub agree', cls: 'bg-green-50 text-green-900' }
+              : person.files.length
+                ? { text: 'Sheet not read yet', cls: 'bg-black/5 text-black/70' }
+                : !person.total && offDays.length
+                  ? { text: 'Off', cls: 'bg-green-50 text-green-900' }
+                  : { text: person.total || person.noClock ? 'No timesheet emailed' : 'No timesheet, no hours', cls: 'bg-black/5 text-black/70' }
 
   return (
     <section data-person={person.name} className={`rounded-lg border bg-white p-4 ${person.ticked ? 'border-green-300' : 'border-black/10'}`}>
@@ -276,6 +320,7 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
         {person.noClock && <span className="text-xs text-black/60">Doesn&apos;t clock in</span>}
         <span className="text-sm tabular-nums text-black/70">
           {hasSheet && <>Sheet {h(sheetTotal)} · </>}Hub {h(person.total)}
+          {offDays.length > 0 && <> · {[...new Set(offDays.map((r) => r.off!.label))].map((l) => `${l}: ${offDays.filter((r) => r.off!.label === l).map((r) => DAY[rows.indexOf(r)]).join(', ')}`).join(' · ')}</>}
         </span>
         <span className="ml-auto flex flex-wrap gap-3 text-sm">
           {person.files.map((f, i) => (
@@ -283,23 +328,21 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
               Timesheet{person.files.length > 1 ? ` ${i + 1}` : ''}
             </a>
           ))}
-          {!editing && rows.some((r) => r.hub || r.sheet) && (
+          {!editing && rows.some((r) => r.hub || r.sheet || r.log.length > 0) && (
             <button onClick={() => setShowAll(!showAll)} className="underline">
               {showAll ? 'Hide days' : 'Show all days'}
             </button>
           )}
-          {!mustAdd && (
-            <button
-              onClick={() => {
-                setEditing(!editing)
-                setEdits({})
-                setError('')
-              }}
-              className="underline"
-            >
-              {editing ? 'Cancel' : 'Edit times'}
-            </button>
-          )}
+          <button
+            onClick={() => {
+              setEditing(!editing)
+              setEdits({})
+              setError('')
+            }}
+            className="underline"
+          >
+            {editing ? 'Cancel' : 'Edit times'}
+          </button>
         </span>
       </div>
       {person.changedSinceTick && <p className="mt-1 text-xs font-semibold text-amber-800">The hours changed after this was ticked - check it again.</p>}
@@ -318,7 +361,7 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
                 <th className="py-1 pr-3 font-medium">Timesheet</th>
                 <th className="py-1 pr-3 font-medium">Hub clock in - out</th>
                 <th className="py-1 pr-3 text-right font-medium">Xero hours</th>
-                <th className="py-1 pl-3 font-medium">{open ? 'Change the Hub to' : 'What\u2019s different'}</th>
+                <th className="py-1 pl-3 font-medium">{open ? 'Change the Hub to' : 'What\u2019s different / reason'}</th>
               </tr>
             </thead>
             <tbody>
@@ -338,11 +381,32 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
                     <td className="py-1.5 pr-3">
                       {r.hub ? `${r.hub.start}-${r.hub.finish || 'still on'}, ${r.hub.lunch} min` : '-'}
                       {r.hub && <span className="block text-xs text-black/60">{r.hub.sites}</span>}
+                      {r.log.map((c, k) => (
+                        <span key={c.id} className="mt-1 block max-w-72 text-xs text-sky-900">
+                          {KIND[c.kind]} by {c.by.split(' ')[0]}
+                          {c.kind === 'removed' && <> ({c.summary.replace(' → removed', '')})</>}
+                          {c.comment && <strong>: {c.comment}</strong>}
+                          {r.removed && c.kind === 'removed' && !r.log.slice(k + 1).some((l) => l.kind === 'removed') && (
+                            <button onClick={() => run(() => putBackAction(c.id))} disabled={pending} className="ml-1 underline">
+                              Put back
+                            </button>
+                          )}
+                        </span>
+                      ))}
                     </td>
                     <td className="py-1.5 pr-3 text-right">{r.hub ? r.hub.hours : '-'}</td>
                     <td className="py-1.5 pl-3">
-                      {open && r.date <= today ? (
+                      {canEdit(r) ? (
                         <div className="flex flex-wrap items-center gap-1.5">
+                          {v.remove ? (
+                            <span className="font-semibold text-red-800">
+                              Will be removed from the Hub{' '}
+                              <button onClick={() => set(r, { remove: false })} className="ml-1 text-xs font-normal text-black underline">
+                                Undo
+                              </button>
+                            </span>
+                          ) : (
+                            <>
                           <input type="time" value={v.start} onChange={(e) => set(r, { start: e.target.value })} className={input} aria-label={`${person.name} ${day} start`} />
                           <input type="time" value={v.finish} onChange={(e) => set(r, { finish: e.target.value })} className={input} aria-label={`${person.name} ${day} finish`} />
                           <label className="flex items-center gap-1 text-xs text-black/60">
@@ -364,9 +428,41 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
                               ))}
                             </select>
                           )}
+                          {r.hub && (
+                            <button onClick={() => set(r, { remove: true })} className="text-xs font-semibold text-red-700 underline">
+                              Remove these times
+                            </button>
+                          )}
+                            </>
+                          )}
+                          {(r.hub || r.sheet || v.start) && (
+                            <input
+                              type="text"
+                              value={v.comment}
+                              maxLength={500}
+                              onChange={(e) => set(r, { comment: e.target.value })}
+                              placeholder={v.remove ? 'Why? e.g. Went home sick' : 'Comment (office only)'}
+                              className={`${input} w-full`}
+                              aria-label={`${person.name} ${day} comment`}
+                            />
+                          )}
                         </div>
                       ) : (
-                        flag && <span className="font-semibold text-red-800">{r.diffs.join(', ')}</span>
+                        flag && !r.missing && <span className="font-semibold text-red-800">{r.diffs.join(', ')}</span>
+                      )}
+                      {!r.hub && r.holiday && <span className="text-black/60">{r.holiday}</span>}
+                      {!r.hub && !r.holiday && (r.missing || r.off || editing) && r.date <= today && (
+                        <div className={open ? 'mt-1.5' : ''}>
+                          <DayOffPicker
+                            key={r.off?.label ?? 'none'}
+                            off={r.off}
+                            note={r.sheet?.note ?? null}
+                            salary={person.salary}
+                            disabled={pending}
+                            label={`${person.name} ${day} reason for no hours`}
+                            onSave={(value, text) => save(() => setDayOffAction(person.id, week, r.date, value, text))}
+                          />
+                        </div>
                       )}
                     </td>
                   </tr>
@@ -379,13 +475,13 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
       {open && (
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <button
-            onClick={() => run(() => saveDaysAction(person.id, week, changed.map(valueOf)))}
-            disabled={pending || !changed.length || changed.some((r) => !r.hub && !valueOf(r).siteId)}
+            onClick={() => run(() => saveDaysAction(person.id, week, changed.map((r) => ({ ...valueOf(r), keep: !isChanged(r) }))))}
+            disabled={pending || !changed.length || needsJob}
             className="rounded-md bg-black px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
           >
-            {pending ? 'Saving…' : `${changed.every((r) => !r.hub) && changed.length ? 'Add' : 'Save'} ${changed.length} day${changed.length === 1 ? '' : 's'} to the Hub and tick`}
+            {pending ? 'Saving…' : `${changed.length && changed.every((r) => valueOf(r).remove) ? 'Remove' : changed.length && changed.every((r) => !r.hub) ? 'Add' : 'Save'} ${changed.length} day${changed.length === 1 ? '' : 's'} and tick`}
           </button>
-          {changed.some((r) => !r.hub && !valueOf(r).siteId) && <span className="text-sm text-amber-800">Choose the job for each new day.</span>}
+          {needsJob && <span className="text-sm text-amber-800">Choose the job for each new day.</span>}
         </div>
       )}
       {error && <p role="alert" className="mt-2 text-sm font-semibold text-red-700">{error}</p>}

@@ -11,6 +11,10 @@ import { hoursForPeriod } from '@/lib/xero/timesheets'
 import { addDays, nzDateKey, nzTimeString, nzTodayDateString } from '@/lib/timesheets/formatNZ'
 import { recentWeekEndings, weekEndingLabel, weekFiles } from '@/lib/timesheets/timesheetPhotos'
 import { isTime, type HubDay, type SheetDay } from '@/lib/timesheets/sheetCompare'
+import { publicHolidayOn } from '@/lib/absences/holidays'
+import { ABSENCE_LABEL, type AbsenceType } from '@/lib/absences/types'
+import { dayOffOf } from '@/lib/timesheets/dayOff'
+import { changesBetween } from '@/lib/timesheets/checkChanges'
 import { serverState } from '@/lib/timesheets/serverLink'
 import { CheckList, type CheckPerson } from './check-list'
 
@@ -40,12 +44,12 @@ export default async function TimesheetCheckPage({ searchParams }: { searchParam
   const [{ data: people }, { data: links }, { data: sites }, sheets, checks, { data: pushes }, { data: placed }] = await Promise.all([
     db
       .from('profiles')
-      .select('id, full_name, no_clock, user_app_access!inner(timesheets)')
+      .select('id, full_name, role, no_clock, user_app_access!inner(timesheets)')
       .eq('user_app_access.timesheets', true)
       .eq('is_active', true)
       .is('deleted_at', null)
       .order('full_name')
-      .returns<{ id: string; full_name: string; no_clock: boolean }[]>(),
+      .returns<{ id: string; full_name: string; role: string; no_clock: boolean }[]>(),
     db.from('xero_employee_links').select('user_id'),
     db.from('sites').select('id, name').eq('is_active', true).order('name').returns<{ id: string; name: string }[]>(),
     db
@@ -69,7 +73,24 @@ export default async function TimesheetCheckPage({ searchParams }: { searchParam
   ])
 
   const nameOf = new Map((people ?? []).map((p) => [p.id, p.full_name]))
-  const [{ files, error: filesError }, server] = await Promise.all([weekFiles(week, nameOf), serverState()])
+  const [{ files, error: filesError }, server, changes, { data: absences }, { data: closed }] = await Promise.all([
+    weekFiles(week, nameOf),
+    serverState(),
+    changesBetween(monday, week),
+    db
+      .from('absences')
+      .select('user_id, absence_date, absence_type, reason')
+      .gte('absence_date', monday)
+      .lte('absence_date', week)
+      .is('dismissed_at', null)
+      .returns<{ user_id: string; absence_date: string; absence_type: AbsenceType | null; reason: string | null }[]>(),
+    db.from('closed_days').select('day, note').gte('day', monday).lte('day', week).returns<{ day: string; note: string | null }[]>(),
+  ])
+  // Days nobody was expected in.
+  const holidayOn = (d: string) => {
+    const c = (closed ?? []).find((x) => x.day === d)
+    return publicHolidayOn(d)?.name ?? (c ? c.note || 'Closed' : null)
+  }
   // The tables come from supabase/timesheet_check.sql.
   const setupError = sheets.error ?? checks.error ?? (filesError ? { message: filesError } : null)
 
@@ -93,6 +114,8 @@ export default async function TimesheetCheckPage({ searchParams }: { searchParam
         id: p.id,
         name: p.full_name,
         noClock: p.no_clock,
+        // Supervisors are on salary: a day with no hours is a normal day.
+        salary: p.role === 'supervisor',
         onPayroll: onPayroll.has(p.id),
         total,
         ticked: tick !== undefined && Math.abs(tick - total) < 0.01,
@@ -125,7 +148,10 @@ export default async function TimesheetCheckPage({ searchParams }: { searchParam
                 note: s.note,
               }
             : null
-          return { date: d, hub, sheet }
+          const log = changes.filter((c) => c.userId === p.id && c.day === d)
+          const away = (absences ?? []).find((a) => a.user_id === p.id && a.absence_date === d)
+          const off = away?.absence_type ? dayOffOf(away.absence_type, away.reason, ABSENCE_LABEL[away.absence_type]) : null
+          return { date: d, hub, sheet, off, holiday: holidayOn(d), log, removed: !hub && log.filter((c) => c.kind !== 'comment').at(-1)?.kind === 'removed' }
         }),
       }
     })
