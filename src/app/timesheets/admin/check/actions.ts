@@ -7,7 +7,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { addDays } from '@/lib/timesheets/formatNZ'
 import { DAY_OFF, type DayOffValue } from '@/lib/timesheets/dayOff'
-import { recordChange, shiftsOn, type Shift } from '@/lib/timesheets/checkChanges'
+import { recordChange, times, shiftsOn, type Shift } from '@/lib/timesheets/checkChanges'
 import { applyDay } from '@/lib/timesheets/applyDay'
 import { isTime } from '@/lib/timesheets/sheetCompare'
 import { hoursForPeriod } from '@/lib/xero/timesheets'
@@ -165,9 +165,11 @@ async function removeDay(db: Db, userId: string, day: string, comment: string | 
   const { shifts, error } = await shiftsOn(db, userId, day)
   if (error) return error
   if (!shifts.length) return 'there is nothing in the Hub to remove.'
-  const saved = await recordChange({ userId, day, kind: 'removed', before: shifts, after: [], comment, by })
+  // The note opens with the clock in and out, so they're never lost from view.
+  const note = [`Was ${times(shifts)}`, comment].filter(Boolean).join(' - ')
+  const saved = await recordChange({ userId, day, kind: 'removed', before: shifts, after: [], comment: note, by })
   if (saved.error) return `not removed (${saved.error}).`
-  const { data, error: deleteError } = await db.from('timesheet_entries').delete().in('id', shifts.map((s) => s.id)).select('id')
+  const { data, error: deleteError } = await createAdminClient().from('timesheet_entries').delete().in('id', shifts.map((s) => s.id)).select('id')
   if (!deleteError && data?.length === shifts.length) return null
   if (!data?.length) await createAdminClient().from('timesheet_check_changes').delete().eq('id', saved.id!)
   return deleteError?.message ?? "the shifts couldn't all be removed - check the Timesheet Report."
@@ -206,6 +208,21 @@ export async function setDayOffAction(userId: string, week: string, day: string,
   revalidatePath(PAGE)
   revalidatePath('/absences')
   revalidatePath('/dashboard')
+  return {}
+}
+
+// Change the note on something already recorded. The original times are kept
+// separately with it, whatever the note says.
+export async function editNoteAction(changeId: string, note: string): Promise<Result> {
+  await admin()
+  const { data, error } = await createAdminClient()
+    .from('timesheet_check_changes')
+    .update({ comment: note.trim().slice(0, 500) || null })
+    .eq('id', changeId)
+    .select('id')
+  if (error || !data?.length) return { error: error?.message ?? "Couldn't find that note - refresh the page." }
+  revalidatePath(PAGE)
+  revalidatePath('/timesheets/admin/reports')
   return {}
 }
 

@@ -24,7 +24,7 @@ export async function shiftsOn(db: Db, userId: string, day: string): Promise<{ s
   return { shifts: data ?? [], error: error?.message ?? null }
 }
 
-const times = (shifts: Shift[]) =>
+export const times = (shifts: Shift[]) =>
   shifts.length
     ? shifts.map((s) => `${nzTimeString(s.clock_in_at)}-${s.clock_out_at ? nzTimeString(s.clock_out_at) : 'still on'}, ${s.break_minutes ?? 0} min lunch`).join(' + ')
     : 'nothing'
