@@ -308,7 +308,7 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
     if (editing) return r.hub || r.sheet || r.date <= today
     if (changing === r.date) return true
     if (view === 'none') return false
-    if (view === 'all') return r.hub || r.sheet || r.log.length > 0 || r.holidayPay
+    if (view === 'all') return r.hub || r.sheet || r.log.length > 0 || r.holidayPay || r.off || r.missing
     return !person.ticked && (r.log.length > 0 || noReason.includes(r) || offDays.includes(r) || (person.salary && r.missing) || issues.includes(r) || (mustAdd && toAdd.includes(r)))
   })
 
@@ -376,7 +376,7 @@ function PersonCard({ person, week, today, sites }: { person: CheckPerson; week:
               )}
             </span>
           ))}
-          {!editing && view !== 'all' && rows.some((r) => r.hub || r.sheet || r.log.length > 0 || r.holidayPay) && (
+          {!editing && view !== 'all' && rows.some((r) => r.hub || r.sheet || r.log.length > 0 || r.holidayPay || r.off || r.missing) && (
             <button onClick={() => setView('all')} className="underline">
               Show all days
             </button>

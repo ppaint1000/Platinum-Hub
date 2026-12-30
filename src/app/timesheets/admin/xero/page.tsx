@@ -17,7 +17,7 @@ import {
   type XeroEarningsRate,
   type XeroEmployee,
 } from '@/lib/xero/client'
-import { hoursForPeriod, paidHolidays, periodDates, publicHolidaysIn, shiftPeriod } from '@/lib/xero/timesheets'
+import { hoursForPeriod, paidHolidays, periodDates, publicHolidaysIn, salaryWeek, shiftPeriod } from '@/lib/xero/timesheets'
 import { canSendLeave, leaveFor } from '@/lib/xero/leave'
 import { XeroPayrollPanel, type PreviewRow } from './xero-panel'
 import { disconnectXeroAction } from './actions'
@@ -150,6 +150,7 @@ export default async function XeroPayrollPage({
       onCalendar.map(async (s) => {
         const h = await hoursForPeriod(s.id, period.start, period.end)
         const p = pushedBy.get(s.id)
+        const isSalary = SALARY_ROLES.includes((people ?? []).find((x) => x.id === s.id)?.role as string)
         return {
           userId: s.id,
           name: s.name,
@@ -159,7 +160,8 @@ export default async function XeroPayrollPage({
           noLunch: h.noLunch,
           openShifts: h.openShifts,
           holidays: paid.has(s.id) ? holidays : [],
-          salary: SALARY_ROLES.includes((people ?? []).find((x) => x.id === s.id)?.role as string),
+          salary: isSalary,
+          salaryDays: isSalary && paid.has(s.id) && holidays.length ? salaryWeek(period.start, period.end, h.days, holidays, (leave.get(s.id)?.statuses ?? []).map((l) => l.day), 8) : {},
           leave: leave.get(s.id)?.statuses ?? [],
           sent: p ? { hours: Number(p.hours), at: p.pushed_at as string } : null,
         }

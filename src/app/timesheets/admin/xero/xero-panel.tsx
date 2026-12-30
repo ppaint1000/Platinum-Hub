@@ -21,6 +21,8 @@ export type PreviewRow = {
   // Public holidays they're paid for (8 h each) unless they worked them.
   holidays: string[]
   salary: boolean
+  // Their usual days in a public holiday week, sent as salary.
+  salaryDays: Record<string, number>
   sent: { hours: number; at: string } | null
 }
 
@@ -280,6 +282,8 @@ export function XeroPayrollPanel(p: Props) {
                             </a>
                           ) : r.days[d] ? (
                             r.days[d]
+                          ) : r.salaryDays[d] ? (
+                            <span title="Salary">{r.salaryDays[d]}</span>
                           ) : r.holidays.includes(d) ? (
                             <span title="Public holiday - 8 hours" className="text-sky-800">
                               8 PH
@@ -298,7 +302,7 @@ export function XeroPayrollPanel(p: Props) {
                           )}
                         </td>
                       ))}
-                      <td className="px-2 py-2 text-right font-semibold tabular-nums">{r.total + r.holidays.filter((d) => !r.days[d]).length * 8}</td>
+                      <td className="px-2 py-2 text-right font-semibold tabular-nums">{(r.salary && r.holidays.length ? Object.values(r.salaryDays).reduce((s, n) => s + n, 0) : r.total) + r.holidays.filter((d) => !r.days[d]).length * 8}</td>
                       <td className="py-2 pl-2 text-xs text-black/60">
                         {r.sent ? `Sent ${r.sent.hours} h ${formatNZDay(r.sent.at, { day: 'numeric', month: 'short' })}` : '—'}
                       </td>
