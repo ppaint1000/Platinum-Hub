@@ -23,6 +23,7 @@ import {
   LayoutGrid,
   Menu,
   Ruler,
+  Search,
   ShoppingCart,
   TrendingUp,
   Truck,
@@ -38,9 +39,11 @@ import { runProposalFollowUps } from "@/lib/quotes/proposalFollowUps";
 import { runBookingReminders } from "@/lib/schedule/customerEmails";
 import { runClientReminders } from "@/lib/reminders/clientReminders";
 import { runDrips } from "@/lib/drips/drips";
-import { NAVY } from "./parts";
-import { SidePanel } from "./SidePanel";
+import { FixedSideMenu, SidePanel } from "./SidePanel";
 import { getCurrentProfile } from "@/lib/supabase/profile";
+
+// The bar and its drop-downs.
+const BAR = "#212C58";
 
 // group: shown together in a desktop drop-down tab with that name.
 export type NavItem = { href: string; label: string; icon: LucideIcon; external?: boolean; group?: string };
@@ -146,19 +149,19 @@ function NewMenu({ items }: { items: NavItem[] }) {
   if (options.length === 0) return null;
   return (
     <details className="group relative">
-      <summary className="flex min-h-10 cursor-pointer list-none items-center gap-1 rounded-lg bg-[#1F4E8C] px-3 text-sm font-semibold text-white hover:bg-[#2A5FA6] [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-10 cursor-pointer list-none items-center gap-1 rounded-lg bg-[#7A45EE] px-3 text-sm font-semibold text-white hover:bg-[#8B5CF6] [&::-webkit-details-marker]:hidden">
         <Plus className="h-4 w-4" aria-hidden />
         New
       </summary>
       <ul
         className="absolute right-0 top-full z-30 mt-1 flex min-w-44 flex-col gap-0.5 rounded-lg p-2 shadow-lg"
-        style={{ background: NAVY }}
+        style={{ background: BAR }}
       >
         {options.map((o) => (
           <li key={o.href}>
             <Link
               href={o.href}
-              className="flex min-h-10 items-center rounded-lg px-3 text-sm font-medium text-[#C9D1DC] hover:bg-white/10 hover:text-white"
+              className="flex min-h-10 items-center rounded-lg px-3 text-sm font-medium text-[#E6EBFA] hover:bg-white/10 hover:text-white"
             >
               {o.label}
             </Link>
@@ -171,7 +174,7 @@ function NewMenu({ items }: { items: NavItem[] }) {
 
 const tabClass =
   "flex items-center border-b-[3px] px-2 pt-[3px] text-[13px] font-medium whitespace-nowrap transition 2xl:px-3 2xl:text-sm";
-const tabIdle = "border-transparent text-[#C9D1DC] hover:bg-white/10 hover:text-white";
+const tabIdle = "border-transparent text-[#E6EBFA] hover:bg-white/10 hover:text-white";
 
 // Tabs that need attention (e.g. Absences with someone still needing a
 // reason) show as white with a red border and a count.
@@ -267,7 +270,7 @@ function GroupDropdown({
         </summary>
         <ul
           className="absolute left-0 top-full z-30 flex min-w-52 flex-col gap-0.5 rounded-b-lg p-2 shadow-lg"
-          style={{ background: NAVY }}
+          style={{ background: BAR }}
         >
           {items.map((item) => {
             const Icon = item.icon;
@@ -276,7 +279,7 @@ function GroupDropdown({
               <li key={item.href}>
                 <Link
                   href={item.href}
-                  className="flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm font-medium text-[#C9D1DC] transition hover:bg-white/10 hover:text-white"
+                  className="flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm font-medium text-[#E6EBFA] transition hover:bg-white/10 hover:text-white"
                 >
                   <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden />
                   {item.label}
@@ -315,7 +318,7 @@ function NavList({ items, activeHref, alerts }: { items: NavItem[]; activeHref: 
                   ? "border-2 border-[#B91C1C] bg-white font-semibold text-[#B91C1C]"
                   : active
                     ? "bg-white/15 font-semibold text-white"
-                    : "text-[#C9D1DC] hover:bg-white/10 hover:text-white"
+                    : "text-[#E6EBFA] hover:bg-white/10 hover:text-white"
               }`}
             >
               <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden />
@@ -363,7 +366,33 @@ function breakpointFor(items: NavItem[]) {
   return BREAKPOINTS["2xl"];
 }
 
-export async function TopBar({ items, activeHref }: { items: NavItem[]; activeHref: string }) {
+// Finds jobs, clients and quotes (app/search). Admins only.
+function SearchBox() {
+  return (
+    <form action="/search" role="search" className="flex h-11 w-full max-w-xl items-center gap-3 self-center rounded-lg border border-[#5F6EAE] bg-[#2B3768] px-3.5 focus-within:border-white">
+      <Search className="h-5 w-5 shrink-0 text-[#DCE3F6]" aria-hidden />
+      <input
+        type="search"
+        name="q"
+        aria-label="Search jobs, clients and quotes"
+        placeholder="Search jobs, clients, quotes…"
+        className="min-w-0 flex-1 bg-transparent text-[15px] text-white outline-none placeholder:text-[#C6D0EE]"
+      />
+    </form>
+  );
+}
+
+// fixedMenu: the Dashboard - the menu stays down the left on a computer, so
+// the bar has a search box where the tabs would be.
+export async function TopBar({
+  items,
+  activeHref,
+  fixedMenu = false,
+}: {
+  items: NavItem[];
+  activeHref: string;
+  fixedMenu?: boolean;
+}) {
   // Only the admin bar has Absences.
   const isAdminBar = items.some((item) => item.href === "/absences");
   // The logo goes to the Hub for admins (the same on every page), and to
@@ -398,17 +427,28 @@ export async function TopBar({ items, activeHref }: { items: NavItem[]; activeHr
   // who see this bar on shared pages such as Clients.
   const viewerIsAdmin = isAdminBar && (await getCurrentProfile()).role === "admin";
   return (
-    <header className="sticky top-0 z-20 text-white shadow-sm" style={{ background: NAVY }}>
+    <header className="sticky top-0 z-20 text-white shadow-sm" style={{ background: BAR }}>
       {/* Wide enough for the row of tabs */}
       <div className={breakpoint.row}>
         <div className="mx-auto flex h-16 max-w-[92rem] items-stretch gap-4 2xl:gap-6">
-          <div className="flex items-center gap-1">
-            {isAdminBar && <SidePanel isAdmin={viewerIsAdmin} />}
-            <Logo href={home} className="w-28" />
-          </div>
-          <nav aria-label="Main" className="flex-1">
-            <NavRow items={items} activeHref={activeHref} alerts={alerts} />
-          </nav>
+          {fixedMenu ? (
+            <>
+              <FixedSideMenu isAdmin={viewerIsAdmin} alerts={alerts} logo={<Logo href={home} className="w-36" />} />
+              <div className="flex flex-1">
+                <SearchBox />
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex items-center gap-1">
+                {isAdminBar && <SidePanel isAdmin={viewerIsAdmin} />}
+                <Logo href={home} className="w-28" />
+              </div>
+              <nav aria-label="Main" className="flex-1">
+                <NavRow items={items} activeHref={activeHref} alerts={alerts} />
+              </nav>
+            </>
+          )}
           <div className="flex items-center gap-1">
             <NewMenu items={items} />
             <Link
@@ -416,7 +456,7 @@ export async function TopBar({ items, activeHref }: { items: NavItem[]; activeHr
               aria-label="Settings"
               title="Settings"
               className={`flex min-h-10 items-center rounded-lg px-2.5 hover:bg-white/10 hover:text-white ${
-                activeHref === "/settings" ? "bg-white/10 text-white" : "text-[#C9D1DC]"
+                activeHref === "/settings" ? "bg-white/10 text-white" : "text-[#E6EBFA]"
               }`}
             >
               <Settings className="h-5 w-5" />
@@ -426,7 +466,7 @@ export async function TopBar({ items, activeHref }: { items: NavItem[]; activeHr
               aria-label="Notifications"
               title="Notifications"
               className={`flex min-h-10 items-center rounded-lg px-2.5 hover:bg-white/10 hover:text-white ${
-                activeHref === "/notifications" ? "bg-white/10 text-white" : "text-[#C9D1DC]"
+                activeHref === "/notifications" ? "bg-white/10 text-white" : "text-[#E6EBFA]"
               }`}
             >
               <Bell className="h-5 w-5" />
@@ -436,12 +476,12 @@ export async function TopBar({ items, activeHref }: { items: NavItem[]; activeHr
               aria-label="Profile"
               title="Profile"
               className={`flex min-h-10 items-center rounded-lg px-2.5 hover:bg-white/10 hover:text-white ${
-                activeHref === "/profile" ? "bg-white/10 text-white" : "text-[#C9D1DC]"
+                activeHref === "/profile" ? "bg-white/10 text-white" : "text-[#E6EBFA]"
               }`}
             >
               <UserCircle className="h-5 w-5" />
             </Link>
-            <SignOutButton className="min-h-10 whitespace-nowrap rounded-lg px-2 text-[13px] font-medium text-[#C9D1DC] hover:bg-white/10 hover:text-white 2xl:px-3 2xl:text-sm" />
+            <SignOutButton className="min-h-10 whitespace-nowrap rounded-lg px-2 text-[13px] font-medium text-[#E6EBFA] hover:bg-white/10 hover:text-white 2xl:px-3 2xl:text-sm" />
           </div>
         </div>
       </div>
@@ -450,22 +490,22 @@ export async function TopBar({ items, activeHref }: { items: NavItem[]; activeHr
       <details className={breakpoint.menu}>
         <summary className="flex list-none items-center justify-between [&::-webkit-details-marker]:hidden">
           <Logo href={home} className="w-24" />
-          <span className="relative flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg border border-[#2A3748] group-open:bg-white/10">
+          <span className="relative flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg border border-[#4A5894] group-open:bg-white/10">
             <Menu className="h-5 w-5" aria-hidden />
             <span className="sr-only">Menu{anyAlert ? " - something needs attention" : ""}</span>
             {anyAlert && (
-              <span aria-hidden className="absolute -right-1 -top-1 h-3.5 w-3.5 rounded-full border-2 border-[#16202E] bg-[#EF4444]" />
+              <span aria-hidden className="absolute -right-1 -top-1 h-3.5 w-3.5 rounded-full border-2 border-[#212C58] bg-[#EF4444]" />
             )}
           </span>
         </summary>
-        <nav aria-label="Main" className="mt-3 border-t border-[#2A3748] pb-2 pt-3">
+        <nav aria-label="Main" className="mt-3 border-t border-[#4A5894] pb-2 pt-3">
           {newItemsFor(items).length > 0 && (
-            <div className="mb-2 flex flex-wrap gap-2 border-b border-[#2A3748] pb-3">
+            <div className="mb-2 flex flex-wrap gap-2 border-b border-[#4A5894] pb-3">
               {newItemsFor(items).map((o) => (
                 <Link
                   key={o.href}
                   href={o.href}
-                  className="flex min-h-10 items-center gap-1 rounded-lg bg-[#1F4E8C] px-3 text-sm font-semibold text-white"
+                  className="flex min-h-10 items-center gap-1 rounded-lg bg-[#7A45EE] px-3 text-sm font-semibold text-white"
                 >
                   <Plus className="h-4 w-4" aria-hidden />
                   {o.label}
@@ -476,26 +516,26 @@ export async function TopBar({ items, activeHref }: { items: NavItem[]; activeHr
           <NavList items={items} activeHref={activeHref} alerts={alerts} />
           <Link
             href="/settings"
-            className="mt-1 flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm font-medium text-[#C9D1DC] hover:bg-white/10 hover:text-white"
+            className="mt-1 flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm font-medium text-[#E6EBFA] hover:bg-white/10 hover:text-white"
           >
             <Settings className="h-4 w-4" />
             Settings
           </Link>
           <Link
             href="/notifications"
-            className="mt-1 flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm font-medium text-[#C9D1DC] hover:bg-white/10 hover:text-white"
+            className="mt-1 flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm font-medium text-[#E6EBFA] hover:bg-white/10 hover:text-white"
           >
             <Bell className="h-4 w-4" />
             Notifications
           </Link>
           <Link
             href="/profile"
-            className="mt-1 flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm font-medium text-[#C9D1DC] hover:bg-white/10 hover:text-white"
+            className="mt-1 flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm font-medium text-[#E6EBFA] hover:bg-white/10 hover:text-white"
           >
             <UserCircle className="h-4 w-4" />
             Profile
           </Link>
-          <SignOutButton className="mt-1 min-h-11 w-full rounded-lg px-3 text-left text-sm font-medium text-[#C9D1DC] hover:bg-white/10 hover:text-white" />
+          <SignOutButton className="mt-1 min-h-11 w-full rounded-lg px-3 text-left text-sm font-medium text-[#E6EBFA] hover:bg-white/10 hover:text-white" />
         </nav>
       </details>
     </header>

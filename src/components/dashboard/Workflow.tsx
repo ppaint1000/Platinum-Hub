@@ -1,147 +1,106 @@
-// The work as it flows (like Jobber's home screen): each stage's main number,
-// and underneath what's waiting there - every number opens that list. Then
-// this week at a glance: the jobs on the go, and money invoiced but not paid.
+// The work as it flows (like Jobber's home screen), as a funnel: each stage's
+// main number, and underneath what's waiting there - every stage opens that
+// list. Then the jobs on the go, and money invoiced but not paid.
 import Link from "next/link";
 import type { WorkflowData } from "@/lib/dashboard/workflow";
-import { Card, SectionHeading, money } from "./parts";
-
-function Stage({
-  title,
-  href,
-  value,
-  valueLabel,
-  lines,
-}: {
-  title: string;
-  href: string;
-  value: number;
-  valueLabel: string;
-  lines: { label: string; value: number }[];
-}) {
-  return (
-    <Link href={href} className="group block">
-      <Card className="h-full p-4 transition group-hover:border-[#9DB6D9]">
-        <p className="text-sm font-semibold text-[#1F4E8C]">{title}</p>
-        <p className="mt-1 text-3xl font-bold text-[#16202E]">{value}</p>
-        <p className="text-xs font-semibold text-[#5B6472]">{valueLabel}</p>
-        <ul className="mt-3 space-y-1 border-t border-[#EFEDE7] pt-2 text-sm text-[#3F4753]">
-          {lines.map((l) => (
-            <li key={l.label} className="flex justify-between gap-2">
-              <span>{l.label}</span>
-              <span className={l.value > 0 ? "font-semibold text-[#16202E]" : "text-[#8A919C]"}>{l.value}</span>
-            </li>
-          ))}
-        </ul>
-      </Card>
-    </Link>
-  );
-}
+import { Empty, Heading, Panel, Tag } from "./dark";
+import { display, money } from "./parts";
 
 export function WorkflowSection({ w }: { w: WorkflowData }) {
+  // Each stage starts as wide as the one above it finishes.
+  const stages = [
+    { label: "New requests", value: w.requests.new, href: "/requests", colour: "#2563EB", width: "100%" },
+    { label: "Ready to cost", value: w.measures.readyToCost, href: "/site-measures", colour: "#7C3AED", width: "92%" },
+    { label: "Costings to check", value: w.costings.toCheck, href: "/costing", colour: "#15803D", width: "84.5%" },
+    { label: "Proposals out", value: w.proposals.notOpened + w.proposals.opened, href: "/costing/proposals", colour: "#B45309", width: "77.5%" },
+    { label: "Ready to invoice", value: w.jobs.readyToInvoice, href: "/production", colour: "#0F766E", width: "71%" },
+  ];
+  const waiting: [string, number][] = [
+    ["Contacted", w.requests.contacted],
+    ["Accepted this month", w.proposals.acceptedThisMonth],
+    ["Being measured", w.measures.beingMeasured],
+    ["To be scheduled", w.jobs.toSchedule],
+    ["Costing drafts", w.costings.draft],
+    ["Scheduled", w.jobs.scheduled],
+    ["Not opened yet", w.proposals.notOpened],
+    ["In progress", w.jobs.inProgress],
+  ];
   return (
-    <section aria-label="Workflow" className="flex flex-col gap-3">
-      <SectionHeading title="Workflow" />
-      <div className="grid grid-cols-2 gap-2.5 md:gap-4 lg:grid-cols-5">
-        <Stage
-          title="Requests"
-          href="/requests"
-          value={w.requests.new}
-          valueLabel="New - not contacted yet"
-          lines={[{ label: "Contacted", value: w.requests.contacted }]}
-        />
-        <Stage
-          title="Site measures"
-          href="/site-measures"
-          value={w.measures.readyToCost}
-          valueLabel="Finished - ready to cost"
-          lines={[{ label: "Being measured", value: w.measures.beingMeasured }]}
-        />
-        <Stage
-          title="Costings"
-          href="/costing"
-          value={w.costings.toCheck}
-          valueLabel="Draft to be checked"
-          lines={[{ label: "Drafts", value: w.costings.draft }]}
-        />
-        <Stage
-          title="Proposals"
-          href="/costing/proposals"
-          value={w.proposals.notOpened + w.proposals.opened}
-          valueLabel="Waiting on the customer"
-          lines={[
-            { label: "Not opened yet", value: w.proposals.notOpened },
-            { label: "Opened, not accepted", value: w.proposals.opened },
-            { label: "Accepted this month", value: w.proposals.acceptedThisMonth },
-          ]}
-        />
-        <Stage
-          title="Jobs"
-          href="/production"
-          value={w.jobs.readyToInvoice}
-          valueLabel="Completed - ready to invoice"
-          lines={[
-            { label: "To be scheduled", value: w.jobs.toSchedule },
-            { label: "Scheduled", value: w.jobs.scheduled },
-            { label: "In progress", value: w.jobs.inProgress },
-          ]}
-        />
-      </div>
-    </section>
+    <Panel label="Workflow" className="flex flex-col gap-3">
+      <Heading title="Workflow" />
+      <ul className="flex flex-col items-center gap-1.5">
+        {stages.map((s) => (
+          <li key={s.label} style={{ width: s.width }}>
+            <Link
+              href={s.href}
+              className="flex h-12 items-center justify-between gap-2 px-[11%] text-[15px] font-semibold text-white hover:underline"
+              style={{ background: s.colour, clipPath: "polygon(0 0, 100% 0, 96% 100%, 4% 100%)" }}
+            >
+              <span className="whitespace-nowrap">{s.label}</span>
+              <span className="text-lg font-bold">{s.value}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+      <dl className="mt-auto grid grid-cols-2 gap-x-5 gap-y-1.5 border-t border-[#4A5894] pt-3.5 text-[13px] text-[#E6EBFA]">
+        {waiting.map(([label, n]) => (
+          <div key={label} className="flex justify-between gap-2">
+            <dt>{label}</dt>
+            <dd className="font-bold text-white">{n}</dd>
+          </div>
+        ))}
+      </dl>
+    </Panel>
   );
 }
 
 export function ThisWeekSection({ w }: { w: WorkflowData }) {
   const shown = w.onTheGo.slice(0, 8);
   return (
-    <section aria-label="This week" className="grid gap-4 lg:grid-cols-[2fr_1fr]">
-      <div className="flex flex-col gap-3">
-        <SectionHeading title="On the go" count={undefined} href="/production" linkLabel="Production board" />
-        <Card>
-          {shown.length === 0 ? (
-            <p className="px-4 py-6 text-sm text-[#5B6472]">No jobs scheduled or in progress.</p>
-          ) : (
-            <ul className="divide-y divide-[#EFEDE7]">
-              {shown.map((j) => (
-                <li key={j.id}>
-                  <Link href={`/jobs/${j.id}`} className="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-[#F8FAFD]">
-                    <span className="min-w-0">
-                      <span className="font-semibold text-[#16202E]">
-                        {j.jobNumber ? `${j.jobNumber} · ` : ""}
-                        {j.name}
-                      </span>
-                      {j.client && <span className="block truncate text-sm text-[#5B6472]">{j.client}</span>}
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
+      <Panel label="On the go">
+        <Heading title="On the go" href="/production" linkLabel="Production board" />
+        {shown.length === 0 ? (
+          <Empty>No jobs scheduled or in progress.</Empty>
+        ) : (
+          <ul>
+            {shown.map((j) => (
+              <li key={j.id} className="border-t border-[#3D4A80]">
+                <Link href={`/jobs/${j.id}`} className="flex items-center justify-between gap-3 py-2.5 hover:underline">
+                  <span className="min-w-0">
+                    <span className="font-semibold">
+                      {j.jobNumber ? `${j.jobNumber} · ` : ""}
+                      {j.name}
                     </span>
-                    <span
-                      className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                        j.status === "in_progress" ? "bg-[#E3ECF8] text-[#163A69]" : "bg-[#ECEAE3] text-[#3F4753]"
-                      }`}
-                    >
-                      {j.status === "in_progress" ? "In progress" : "Scheduled"}
-                    </span>
-                  </Link>
-                </li>
-              ))}
-              {w.onTheGo.length > shown.length && (
-                <li className="px-4 py-2 text-sm text-[#5B6472]">
-                  and {w.onTheGo.length - shown.length} more on the Production board
-                </li>
-              )}
-            </ul>
-          )}
-        </Card>
-      </div>
-      <div className="flex flex-col gap-3">
-        <SectionHeading title="Owed to you" />
-        <Link href="/production" className="group block">
-          <Card className="p-4 transition group-hover:border-[#9DB6D9]">
-            <p className="text-3xl font-bold text-[#16202E]">{money(w.owed.value)}</p>
-            <p className="mt-1 text-sm text-[#5B6472]">
-              {w.owed.count} job{w.owed.count === 1 ? "" : "s"} invoiced, not yet paid
-            </p>
-            <p className="mt-2 text-xs text-[#8A919C]">At each job&apos;s quoted price + GST. Mark them Paid on the Production board.</p>
-          </Card>
-        </Link>
-      </div>
-    </section>
+                    {j.client && <span className="block truncate text-[13px] text-[#D3DBF2]">{j.client}</span>}
+                  </span>
+                  {j.status === "in_progress" ? <Tag colour="soon">In progress</Tag> : <Tag colour="scheduled">Scheduled</Tag>}
+                </Link>
+              </li>
+            ))}
+            {w.onTheGo.length > shown.length && (
+              <li className="border-t border-[#3D4A80] pt-2.5 text-sm text-[#D3DBF2]">
+                and {w.onTheGo.length - shown.length} more on the Production board
+              </li>
+            )}
+          </ul>
+        )}
+      </Panel>
+      <Link
+        href="/production"
+        aria-label={`Owed to you: ${money(w.owed.value)}`}
+        className="flex flex-col justify-center gap-1.5 rounded-xl border border-[#E5A044] p-5"
+        style={{ background: "linear-gradient(135deg, #7E4D12, #4E300F)" }}
+      >
+        <span className={`${display} text-xl font-bold`}>Owed to you</span>
+        <span className={`${display} text-4xl font-bold leading-tight`}>{money(w.owed.value)}</span>
+        <span>
+          {w.owed.count} job{w.owed.count === 1 ? "" : "s"} invoiced, not yet paid
+        </span>
+        <span className="text-[13px] text-[#F3DCBA]">
+          At each job&apos;s quoted price + GST. Mark them Paid on the Production board.
+        </span>
+      </Link>
+    </div>
   );
 }

@@ -7,22 +7,9 @@ import {
   type DashboardVehicle,
   type Level,
 } from "@/lib/dashboard/data";
-import {
-  BLUE,
-  QUOTED_FILL,
-  Bar,
-  Card,
-  DashboardShell,
-  Empty,
-  Headline,
-  Pill,
-  Ring,
-  SectionHeading,
-  fmtDate,
-  money,
-  moneyK,
-  pct,
-} from "./parts";
+import { Clock, FileText, Percent, TrendingUp, Truck } from "lucide-react";
+import { ALERT_BAR, Bar, Empty, Heading, PAGE, Panel, QUOTED_LINE, Ring, Tag, Tile, WON_LINE } from "./dark";
+import { display, fmtDate, money, moneyK, pct, todayLabel } from "./parts";
 import { ADMIN_NAV, TopBar } from "./TopBar";
 import { ThisWeekSection, WorkflowSection } from "./Workflow";
 import type { WorkflowData } from "@/lib/dashboard/workflow";
@@ -49,35 +36,42 @@ export function Dashboard({
   pendingAbsences?: number;
 }) {
   return (
-    <DashboardShell
-      fontClass={fontClass}
-      topBar={<TopBar items={ADMIN_NAV} activeHref="/dashboard" />}
-      todayKey={data.todayKey}
-      title="Dashboard"
+    <div
+      className={`${fontClass} min-h-screen text-[15px] text-[#F4F6FF] [font-family:var(--font-body)] [font-variant-numeric:tabular-nums] xl:pl-60 print:pl-0`}
+      style={{ background: PAGE, colorScheme: "dark" }}
     >
-      {pendingAbsences > 0 && (
-        <Link
-          href="/absences"
-          className="flex min-h-11 items-center justify-between gap-3 rounded-xl bg-[#B91C1C] px-4 py-3 text-sm font-semibold text-white hover:bg-[#991B1B]"
-        >
-          <span>
-            {pendingAbsences} absence{pendingAbsences === 1 ? "" : "s"} still need{pendingAbsences === 1 ? "s" : ""} a
-            reason recorded
-          </span>
-          <span aria-hidden>→</span>
-        </Link>
-      )}
-      <Rings data={data} />
-      <WorkflowSection w={workflow} />
-      <Headlines data={data} />
-      <ThisWeekSection w={workflow} />
-      <JobsSection jobs={data.jobs} />
-      <div className="grid gap-6 md:gap-8 lg:grid-cols-2">
-        <SalesSection data={data} />
-        <PainterSection data={data} />
-      </div>
-      <FleetSection vehicles={data.vehicles} />
-    </DashboardShell>
+      <TopBar items={ADMIN_NAV} activeHref="/dashboard" fixedMenu />
+      <main className="mx-auto flex max-w-[1500px] flex-col gap-4 px-4 pb-10 pt-5 md:px-6">
+        <div>
+          <h1 className={`${display} text-[28px] font-bold leading-tight md:text-[32px]`}>Dashboard</h1>
+          <p className="mt-1 text-[#D3DBF2]">{todayLabel(data.todayKey)}</p>
+        </div>
+        {pendingAbsences > 0 && (
+          <Link
+            href="/absences"
+            className="flex min-h-12 items-center justify-between gap-3 rounded-xl bg-[#D02828] px-4 py-2.5 font-semibold text-white hover:bg-[#B91C1C]"
+          >
+            <span>
+              {pendingAbsences} absence{pendingAbsences === 1 ? "" : "s"} still need{pendingAbsences === 1 ? "s" : ""} a
+              reason recorded
+            </span>
+            <span aria-hidden>→</span>
+          </Link>
+        )}
+        <Tiles data={data} />
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
+          <SalesSection data={data} />
+          <WorkflowSection w={workflow} />
+        </div>
+        <Rings data={data} />
+        <JobsSection jobs={data.jobs} />
+        <ThisWeekSection w={workflow} />
+        <div className="grid items-start gap-4 lg:grid-cols-2">
+          <PainterSection data={data} />
+          <FleetSection vehicles={data.vehicles} />
+        </div>
+      </main>
+    </div>
   );
 }
 
@@ -86,83 +80,87 @@ export function Dashboard({
 function Rings({ data }: { data: DashboardData }) {
   const ratio = (a: number, b: number) => (b > 0 ? a / b : null);
   const budgeted = data.jobs.filter((j) => j.hoursBudget !== null);
-  const rings: { value: number | null; label: string; sub: string; href: string }[] = [
+  const rings: { value: number | null; label: string; sub: string; href: string; colour: string }[] = [
     {
       value: data.quoted.winRate,
       label: `Win rate · ${data.monthLabel}`,
+      colour: "#6BA5FF",
       sub: "Won ÷ decided this month",
       href: "/reports/won-quotes",
     },
     {
       value: data.sales.countWinRate6,
       label: "Win rate · 6 months",
+      colour: WON_LINE,
       sub: `${data.sales.wonCount6} won · ${data.sales.lostCount6} lost`,
       href: "/reports/lost-quotes",
     },
     {
       value: data.sales.winRate6,
       label: "Dollars won · 6 months",
+      colour: "#4FD98A",
       sub: "$ won ÷ $ quoted",
       href: "/sales",
     },
     {
       value: data.forecastMargin,
       label: "Forecast margin",
+      colour: data.forecastMargin !== null && data.forecastMargin < MARGIN_TARGET ? ALERT_BAR : "#4FD98A",
       sub: `Target ${MARGIN_TARGET * 100}%`,
       href: "/reports/job-costing",
     },
     {
       value: ratio(budgeted.filter((j) => !j.overHours).length, budgeted.length),
       label: "Jobs on hours budget",
+      colour: "#FFB65C",
       sub: `${budgeted.filter((j) => j.overHours).length} over hours`,
       href: "/jobs",
     },
     {
       value: ratio(data.hours.logged, data.hours.rosteredToDate),
       label: "Hours · this week",
+      colour: QUOTED_LINE,
       sub: `${hrs(data.hours.logged)} of ${hrs(data.hours.rosteredToDate)} h so far`,
       href: "/timesheets/admin/reports",
     },
   ];
   return (
-    <section aria-label="At a glance">
-      <Card className="p-4">
-        <div className="grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3 lg:grid-cols-6">
-          {rings.map((r) => (
-            <Link key={r.label} href={r.href} className="rounded-lg py-1 transition hover:bg-[#F5F4F0]">
-              <Ring value={r.value} label={r.label} sub={r.sub} size={84} />
-            </Link>
-          ))}
-        </div>
-      </Card>
-    </section>
+    <Panel label="At a glance">
+      <div className="grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3 xl:grid-cols-6">
+        {rings.map((r) => (
+          <Link key={r.label} href={r.href} className="rounded-lg py-1 transition hover:bg-white/5">
+            <Ring value={r.value} label={r.label} sub={r.sub} colour={r.colour} />
+          </Link>
+        ))}
+      </div>
+    </Panel>
   );
 }
 
 // ── 1. Headline figures ────────────────────────────────────────────────
 
-function Headlines({ data }: { data: DashboardData }) {
+function Tiles({ data }: { data: DashboardData }) {
   const margin = data.forecastMargin;
   const month = data.monthLabel;
+  const icon = "h-6 w-6 text-white";
   return (
-    <section aria-label="Key figures" className="grid grid-cols-2 gap-2.5 md:gap-4 lg:grid-cols-4">
-      <Headline label={`Sales won · ${month}`} value={money(data.won.value)}>
+    <section aria-label="Key figures" className="grid grid-cols-2 gap-2.5 md:gap-4 xl:grid-cols-4">
+      <Tile colour="blue" icon={<TrendingUp className={icon} />} label={`Sales won · ${month}`} value={money(data.won.value)}>
         {data.won.count} job{data.won.count === 1 ? "" : "s"} won
-      </Headline>
-      <Headline label={`Quoted · ${month}`} value={money(data.quoted.value)}>
+      </Tile>
+      <Tile colour="green" icon={<FileText className={icon} />} label={`Quoted · ${month}`} value={money(data.quoted.value)}>
         {data.quoted.winRate === null ? "No quotes yet this month" : `Win rate ${Math.round(data.quoted.winRate * 100)}%`}
-      </Headline>
-      <Headline label="Forecast margin · active jobs" value={margin === null ? "—" : pct(margin)}>
+      </Tile>
+      <Tile colour="purple" icon={<Percent className={icon} />} label="Forecast margin" value={margin === null ? "—" : pct(margin)}>
         {margin !== null && margin < MARGIN_TARGET ? (
-          <Pill level="alert">Below {MARGIN_TARGET * 100}% target</Pill>
+          <Tag colour="alert">Below {MARGIN_TARGET * 100}%</Tag>
         ) : (
           `Target ${MARGIN_TARGET * 100}%`
         )}
-      </Headline>
-      <Headline label="Hours · this week" value={`${hrs(data.hours.logged)} h`}>
+      </Tile>
+      <Tile colour="amber" icon={<Clock className={icon} />} label="Hours · this week" value={`${hrs(data.hours.logged)} h`}>
         of {hrs(data.hours.rosteredWeek)} h rostered
-        <span className="block">{hrs(data.hours.rosteredToDate)} h rostered so far</span>
-      </Headline>
+      </Tile>
     </section>
   );
 }
@@ -170,308 +168,331 @@ function Headlines({ data }: { data: DashboardData }) {
 // ── 2. Job profit & hours to budget ────────────────────────────────────
 
 function JobStatus({ job }: { job: DashboardJob }) {
-  if (job.overHours) return <Pill level="alert">Over hours</Pill>;
-  return <Pill level="ok">{job.status === "won" ? "To be scheduled" : job.status === "scheduled" ? "Scheduled" : "In progress"}</Pill>;
+  if (job.overHours) return <Tag colour="alert">Over hours</Tag>;
+  if (job.status === "in_progress") return <Tag colour="soon">In progress</Tag>;
+  if (job.status === "scheduled") return <Tag colour="scheduled">Scheduled</Tag>;
+  return <Tag colour="ok">To be scheduled</Tag>;
 }
 
 function JobMargin({ job }: { job: DashboardJob }) {
-  if (job.margin === null) return <span className="text-[#5B6472]">—</span>;
-  if (job.margin < MARGIN_TARGET) return <Pill level="alert">{pct(job.margin)}</Pill>;
+  if (job.margin === null) return <span className="text-[#D3DBF2]">—</span>;
+  if (job.margin < MARGIN_TARGET) return <Tag colour="alert">{pct(job.margin)}</Tag>;
   return <span className="font-semibold">{pct(job.margin)}</span>;
 }
 
 function JobHours({ job }: { job: DashboardJob }) {
   if (job.hoursBudget === null) {
-    return <span className="text-sm text-[#5B6472]">{hrs(job.hoursUsed)} h · no hours budget</span>;
+    return <span className="text-sm text-[#D3DBF2]">{hrs(job.hoursUsed)} h · no hours budget</span>;
   }
-  const label = `${hrs(job.hoursUsed)} of ${hrs(job.hoursBudget)} hours used`;
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="flex justify-between gap-2 text-[13px]">
-        <span className="font-semibold">
+      <div className="flex justify-between gap-2 text-[13px] font-semibold">
+        <span>
           {hrs(job.hoursUsed)} / {hrs(job.hoursBudget)} h
         </span>
-        {job.overHours && (
-          <span className="font-semibold text-[#B91C1C]">+{hrs(job.hoursUsed - job.hoursBudget)} h</span>
-        )}
+        {job.overHours && <span className="text-[#FFB3B3]">+{hrs(job.hoursUsed - job.hoursBudget)} h</span>}
       </div>
-      <Bar value={job.hoursUsed} max={job.hoursBudget} alert={job.overHours} label={label} />
+      <Bar
+        value={job.hoursUsed}
+        max={job.hoursBudget}
+        alert={job.overHours}
+        colour={WON_LINE}
+        label={`${hrs(job.hoursUsed)} of ${hrs(job.hoursBudget)} hours used`}
+      />
     </div>
   );
 }
 
 function JobsSection({ jobs }: { jobs: DashboardJob[] }) {
-  const th = "px-3 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-[#5B6472]";
+  const th = "px-3 py-2.5 text-left text-[13px] font-semibold";
   const num = "text-right";
   return (
-    <section aria-label="Job profit and hours to budget" className="flex flex-col gap-3">
-      <SectionHeading title="Job profit & hours to budget" href="/jobs" linkLabel="All jobs" />
-
+    <Panel label="Job profit and hours to budget">
+      <Heading title="Job profit & hours" href="/jobs" linkLabel="All jobs" />
       {jobs.length === 0 ? (
-        <Card>
-          <Empty>No active jobs. Jobs show here once they&apos;re won.</Empty>
-        </Card>
+        <Empty>No active jobs. Jobs show here once they&apos;re won.</Empty>
       ) : (
         <>
-          {/* Desktop: one row per job */}
-          <Card className="hidden overflow-x-auto xl:block">
-            <table className="w-full border-collapse text-sm">
-              <thead className="border-b border-[#E3E1DA]">
-                <tr>
-                  <th className={th}>Job</th>
-                  <th className={th}>Client</th>
-                  <th className={th}>Scope</th>
-                  <th className={th}>Status</th>
-                  <th className={`${th} ${num}`}>Quoted</th>
-                  <th className={`${th} ${num}`}>Cost to date</th>
-                  <th className={`${th} ${num}`}>Fcst profit</th>
-                  <th className={`${th} ${num}`}>Margin</th>
-                  <th className={`${th} w-52`}>Hours used / budget</th>
+          {/* Computer: one row per job */}
+          <div className="mt-2 hidden overflow-x-auto xl:block">
+            <table className="w-full border-separate border-spacing-0 text-[15px]">
+              <thead className="text-[#E6EBFA]">
+                <tr className="[&>th:first-child]:rounded-l-lg [&>th:last-child]:rounded-r-lg [&>th]:bg-[#37457F]">
+                  <th scope="col" className={th}>Job</th>
+                  <th scope="col" className={th}>Status</th>
+                  <th scope="col" className={`${th} ${num}`}>Quoted</th>
+                  <th scope="col" className={`${th} ${num}`}>Cost to date</th>
+                  <th scope="col" className={`${th} ${num}`}>Fcst profit</th>
+                  <th scope="col" className={`${th} ${num}`}>Margin</th>
+                  <th scope="col" className={`${th} w-52`}>Hours used / budget</th>
                 </tr>
               </thead>
               <tbody>
                 {jobs.map((job) => (
-                  <tr key={job.id} className="border-b border-[#EFEDE7] last:border-0">
-                    <td className="whitespace-nowrap px-3 py-3 font-semibold">
-                      <Link href={`/jobs/${job.id}`} className="text-[#1F4E8C] hover:underline">
-                        {job.jobNumber}
+                  <tr key={job.id} className="[&:last-child>td]:border-0 [&>td]:border-b [&>td]:border-[#3D4A80] [&>td]:px-3 [&>td]:py-3">
+                    <td>
+                      <Link href={`/jobs/${job.id}`} className="font-semibold hover:underline">
+                        {job.jobNumber} · {job.client}
                       </Link>
+                      <span className="block text-[13px] text-[#D3DBF2]">{job.scope}</span>
                     </td>
-                    <td className="px-3 py-3">{job.client}</td>
-                    <td className="max-w-56 px-3 py-3 text-[#5B6472]">{job.scope}</td>
-                    <td className="px-3 py-3">
+                    <td>
                       <JobStatus job={job} />
                     </td>
-                    <td className={`px-3 py-3 ${num}`}>{money(job.quoted)}</td>
-                    <td className={`px-3 py-3 ${num}`}>{money(job.costToDate)}</td>
-                    <td className={`px-3 py-3 ${num} font-semibold`}>
+                    <td className={num}>{money(job.quoted)}</td>
+                    <td className={num}>{money(job.costToDate)}</td>
+                    <td className={`${num} font-semibold`}>
                       {job.forecastProfit === null ? "—" : money(job.forecastProfit)}
                     </td>
-                    <td className={`px-3 py-3 ${num}`}>
+                    <td className={num}>
                       <JobMargin job={job} />
                     </td>
-                    <td className="px-3 py-3">
+                    <td>
                       <JobHours job={job} />
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          </Card>
+          </div>
 
-          {/* Phone and tablet: one card per job */}
-          <ul className="grid gap-2.5 md:grid-cols-2 xl:hidden">
+          {/* Phone and tablet: one block per job */}
+          <ul className="grid gap-x-6 md:grid-cols-2 xl:hidden">
             {jobs.map((job) => (
-              <li key={job.id}>
-                <Card className="flex flex-col gap-3 p-3.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex min-w-0 flex-col gap-0.5">
-                      <Link href={`/jobs/${job.id}`} className="text-[15px] font-bold hover:underline">
-                        {job.jobNumber} · {job.client}
-                      </Link>
-                      <span className="text-[13px] text-[#5B6472]">{job.scope}</span>
-                    </div>
-                    <JobStatus job={job} />
+              <li key={job.id} className="flex flex-col gap-3 border-t border-[#3D4A80] py-3.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <Link href={`/jobs/${job.id}`} className="font-bold hover:underline">
+                      {job.jobNumber} · {job.client}
+                    </Link>
+                    <span className="block text-[13px] text-[#D3DBF2]">{job.scope}</span>
                   </div>
-                  <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
-                    {[
-                      ["Quoted", money(job.quoted)],
-                      ["Cost to date", money(job.costToDate)],
-                      ["Fcst profit", job.forecastProfit === null ? "—" : money(job.forecastProfit)],
-                    ].map(([k, v]) => (
-                      <div key={k} className="flex flex-col">
-                        <dt className="text-[11px] font-semibold uppercase tracking-wide text-[#5B6472]">{k}</dt>
-                        <dd>{v}</dd>
-                      </div>
-                    ))}
-                    <div className="flex flex-col items-start">
-                      <dt className="text-[11px] font-semibold uppercase tracking-wide text-[#5B6472]">Margin</dt>
-                      <dd>
-                        <JobMargin job={job} />
-                      </dd>
+                  <JobStatus job={job} />
+                </div>
+                <dl className="grid grid-cols-2 gap-x-3 gap-y-2">
+                  {[
+                    ["Quoted", money(job.quoted)],
+                    ["Cost to date", money(job.costToDate)],
+                    ["Fcst profit", job.forecastProfit === null ? "—" : money(job.forecastProfit)],
+                  ].map(([k, v]) => (
+                    <div key={k}>
+                      <dt className="text-xs text-[#D3DBF2]">{k}</dt>
+                      <dd>{v}</dd>
                     </div>
-                  </dl>
-                  <JobHours job={job} />
-                </Card>
+                  ))}
+                  <div>
+                    <dt className="text-xs text-[#D3DBF2]">Margin</dt>
+                    <dd>
+                      <JobMargin job={job} />
+                    </dd>
+                  </div>
+                </dl>
+                <JobHours job={job} />
               </li>
             ))}
           </ul>
         </>
       )}
-    </section>
+    </Panel>
   );
 }
 
 // ── 3. Sales, quoted vs won ────────────────────────────────────────────
 
+// A round number at or above the biggest month, for the top of the chart.
+function chartTop(biggest: number) {
+  if (biggest <= 0) return 30000;
+  const unit = Math.pow(10, Math.floor(Math.log10(biggest)));
+  return [1.5, 3, 4.5, 6, 9, 15].map((n) => n * unit).find((n) => n >= biggest)!;
+}
 
 function SalesSection({ data }: { data: DashboardData }) {
-  const { months, won6, winRate6, wonCount6, lostCount6, countWinRate6, awaitingCount, awaitingValue } = data.sales;
-  const max = Math.max(...months.map((m) => Math.max(m.quoted, m.won)), 1);
-  const chartHeight = 160;
+  const { months, won6, awaitingCount, awaitingValue } = data.sales;
+  const top = chartTop(Math.max(...months.map((m) => Math.max(m.quoted, m.won))));
+  // Drawn on a 600 x 170 grid and stretched to fit; each month sits in the
+  // middle of its sixth, so it lines up with the labels underneath.
+  const x = (i: number) => ((i + 0.5) * 600) / months.length;
+  const y = (v: number) => 170 - (v / top) * 170;
+  const line = (key: "quoted" | "won") => months.map((m, i) => `${i ? "L" : "M"}${x(i)} ${y(m[key])}`).join("");
+  const stroke = { fill: "none", vectorEffect: "non-scaling-stroke", strokeLinejoin: "round" } as const;
 
   return (
-    <section aria-label="Sales, quoted vs won">
-      <Card className="flex h-full flex-col gap-4 p-4 md:p-5">
-        <SectionHeading title="Sales · quoted vs won" href="/sales" linkLabel="Sales" />
+    <Panel label="Sales, quoted vs won" className="flex flex-col gap-3">
+      <Heading title="Sales · quoted vs won" href="/sales" linkLabel="Sales" />
+      <div className="flex gap-4 text-sm text-[#E6EBFA]" aria-hidden>
+        <span className="flex items-center gap-2">
+          <span className="h-[3px] w-4" style={{ background: QUOTED_LINE }} />
+          Quoted
+        </span>
+        <span className="flex items-center gap-2">
+          <span className="h-[3px] w-4" style={{ background: WON_LINE }} />
+          Won
+        </span>
+      </div>
 
-        <div className="flex gap-4 text-[13px] text-[#5B6472]" aria-hidden>
-          <span className="flex items-center gap-1.5">
-            <span className="h-3 w-3 rounded-sm" style={{ background: QUOTED_FILL }} />
-            Quoted
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="h-3 w-3 rounded-sm" style={{ background: BLUE }} />
-            Won
-          </span>
+      <div aria-hidden className="flex gap-2.5 pt-1.5">
+        <div className="flex h-[210px] flex-col justify-between text-right text-xs leading-none text-[#D3DBF2]">
+          {[3, 2, 1, 0].map((n) => (
+            <span key={n}>{moneyK((top * n) / 3)}</span>
+          ))}
         </div>
-
-        <div aria-hidden className="grid grid-cols-6 border-b border-[#D9D6CC]" style={{ height: chartHeight }}>
-          {months.map((m) => (
-            <div
-              key={m.key}
-              className="flex items-end justify-center gap-0.5"
-              title={`${m.label}: quoted ${money(m.quoted)}, won ${money(m.won)}`}
-            >
-              {[
-                [m.quoted, QUOTED_FILL],
-                [m.won, BLUE],
-              ].map(([v, fill], i) => (
+        <div className="min-w-0 flex-1">
+          <div className="relative">
+            <svg width="100%" height={210} viewBox="0 0 600 170" preserveAspectRatio="none" className="block overflow-visible py-[5px]">
+              <defs>
+                <linearGradient id="won-fill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stopColor="#8B45F5" stopOpacity={0.75} />
+                  <stop offset="1" stopColor="#8B45F5" stopOpacity={0.08} />
+                </linearGradient>
+              </defs>
+              <path d="M0 0H600M0 56.7H600M0 113.3H600M0 170H600" stroke="#4A5894" strokeWidth={1} {...stroke} />
+              <path d={`${line("won")}V170H${x(0)}Z`} fill="url(#won-fill)" />
+              <path d={line("quoted")} stroke={QUOTED_LINE} strokeWidth={2.5} {...stroke} />
+              <path d={line("won")} stroke={WON_LINE} strokeWidth={3} {...stroke} />
+              <path
+                d={months.map((m, i) => `M${x(i)} ${y(m.won)}h0.01`).join("")}
+                stroke="#FFFFFF"
+                strokeWidth={10}
+                strokeLinecap="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            </svg>
+            {/* Hover anywhere over a month for its exact figures. */}
+            <div className="absolute inset-0 grid grid-cols-6">
+              {months.map((m) => (
                 <div
-                  key={i}
-                  className="w-3.5 rounded-t sm:w-5"
-                  style={{
-                    height: Math.max(((v as number) / max) * chartHeight, (v as number) > 0 ? 2 : 0),
-                    background: fill as string,
-                  }}
+                  key={m.key}
+                  className="rounded hover:bg-white/5"
+                  title={`${m.label}: quoted ${money(m.quoted)}, won ${money(m.won)}`}
                 />
               ))}
             </div>
-          ))}
-        </div>
-
-        {/* Same 6 columns as the bars above, so each label sits under its month. */}
-        <div aria-hidden className="-mt-2 grid grid-cols-6 text-center text-xs">
-          {months.map((m) => (
-            <div key={m.key} className="flex flex-col pt-1">
-              <span className="font-semibold">{m.label}</span>
-              <span className="text-[#5B6472]">{moneyK(m.quoted)}</span>
-              <span className="font-semibold">{moneyK(m.won)}</span>
-            </div>
-          ))}
-        </div>
-        <table className="sr-only">
-          <caption>Quoted and won by month, last 6 months</caption>
-          <thead>
-            <tr>
-              <th scope="col">Month</th>
-              <th scope="col">Quoted</th>
-              <th scope="col">Won</th>
-            </tr>
-          </thead>
-          <tbody>
+          </div>
+          <div className="grid grid-cols-6 pt-2 text-center text-xs md:text-[13px]">
             {months.map((m) => (
-              <tr key={m.key}>
-                <th scope="row">{m.label}</th>
-                <td>{money(m.quoted)}</td>
-                <td>{money(m.won)}</td>
-              </tr>
+              <div key={m.key} className="flex flex-col">
+                <span className="font-semibold">{m.label}</span>
+                <span className="text-[#D3DBF2]">{moneyK(m.quoted)}</span>
+                <span className="font-semibold">{moneyK(m.won)}</span>
+              </div>
             ))}
-          </tbody>
-        </table>
-
-        <div className="flex justify-around gap-3 border-t border-[#EFEDE7] pt-4">
-          <Ring
-            value={countWinRate6}
-            label="Win rate · 6 months"
-            sub={`${wonCount6} won · ${lostCount6} lost`}
-            size={88}
-          />
-          <Ring value={winRate6} label="Dollars won · 6 months" sub={`${money(won6)} won`} size={88} />
+          </div>
         </div>
+      </div>
+      <table className="sr-only">
+        <caption>Quoted and won by month, last 6 months</caption>
+        <thead>
+          <tr>
+            <th scope="col">Month</th>
+            <th scope="col">Quoted</th>
+            <th scope="col">Won</th>
+          </tr>
+        </thead>
+        <tbody>
+          {months.map((m) => (
+            <tr key={m.key}>
+              <th scope="row">{m.label}</th>
+              <td>{money(m.quoted)}</td>
+              <td>{money(m.won)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
 
-        <dl className="mt-auto grid grid-cols-2 gap-3 border-t border-[#EFEDE7] pt-3">
-          <div>
-            <dt className="text-xs font-semibold text-[#5B6472]">Won · 6 months</dt>
-            <dd className="text-lg font-bold">{money(won6)}</dd>
-          </div>
-          <div>
-            <dt className="text-xs font-semibold text-[#5B6472]">Awaiting reply</dt>
-            <dd className="text-lg font-bold">
-              {awaitingCount} · {money(awaitingValue)}
-            </dd>
-          </div>
-        </dl>
-      </Card>
-    </section>
+      <dl className="mt-auto grid grid-cols-2 gap-3 border-t border-[#4A5894] pt-3.5">
+        <div>
+          <dt className="text-[13px] text-[#D3DBF2]">Won · 6 months</dt>
+          <dd className="text-lg font-bold md:text-xl">{money(won6)}</dd>
+        </div>
+        <div>
+          <dt className="text-[13px] text-[#D3DBF2]">Awaiting reply</dt>
+          <dd className="text-lg font-bold md:text-xl">
+            {awaitingCount} · {money(awaitingValue)}
+          </dd>
+        </div>
+      </dl>
+    </Panel>
   );
 }
 
 // ── 4. Painter hours this week ─────────────────────────────────────────
 
+const DISCS = ["#7A45EE", "#2F66E0", "#0F766E"];
+const initials = (name: string) =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => w[0])
+    .filter((_, i, all) => i === 0 || i === all.length - 1)
+    .join("")
+    .toUpperCase();
+
 function PainterSection({ data }: { data: DashboardData }) {
   return (
-    <section aria-label="Painter hours this week">
-      <Card className="flex h-full flex-col gap-4 p-4 md:p-5">
-        <SectionHeading title="Painter hours · this week" href="/timesheets/admin/reports" linkLabel="Reports" />
-        {data.painters.length === 0 ? (
-          <Empty>No painters on the timesheet yet.</Empty>
-        ) : (
-          <ul className="flex flex-col gap-3.5">
-            {data.painters.map((p) => {
-              const over = p.hours > STANDARD_WEEK_HOURS;
-              return (
-                <li key={p.id} className="flex flex-col gap-1.5">
+    <Panel label="Painter hours this week">
+      <Heading title="Painter hours · this week" href="/timesheets/admin/reports" linkLabel="Reports" />
+      {data.painters.length === 0 ? (
+        <Empty>No painters on the timesheet yet.</Empty>
+      ) : (
+        <ul>
+          {data.painters.map((p, i) => {
+            const over = p.hours > STANDARD_WEEK_HOURS;
+            return (
+              <li key={p.id} className="flex items-center gap-3 border-t border-[#3D4A80] py-2.5">
+                <span
+                  aria-hidden
+                  className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full text-sm font-bold"
+                  style={{ background: DISCS[i % DISCS.length] }}
+                >
+                  {initials(p.name)}
+                </span>
+                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                   <div className="flex items-start justify-between gap-3">
-                    <div className="flex min-w-0 flex-col">
-                      <span className="text-[15px] font-semibold">{p.name}</span>
-                      <span className="text-xs text-[#5B6472]">
+                    <div className="min-w-0">
+                      <span className="block font-semibold">{p.name}</span>
+                      <span className="block text-[13px] text-[#D3DBF2]">
                         {p.mainJob ?? "No hours yet"} · 4-wk avg {hrs(p.avg4)} h
                       </span>
                     </div>
-                    {over ? (
-                      <Pill level="alert">{hrs(p.hours)} h</Pill>
-                    ) : (
-                      <span className="text-[15px] font-bold">{hrs(p.hours)} h</span>
-                    )}
+                    {over ? <Tag colour="alert">{hrs(p.hours)} h</Tag> : <span className="shrink-0 font-bold">{hrs(p.hours)} h</span>}
                   </div>
                   <Bar
                     value={p.hours}
                     max={STANDARD_WEEK_HOURS}
                     alert={over}
+                    colour="#4FD98A"
                     label={`${hrs(p.hours)} of ${STANDARD_WEEK_HOURS} hours`}
                   />
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        <div className="mt-auto flex justify-between gap-3 border-t border-[#EFEDE7] pt-3 text-sm">
-          <span className="text-[#5B6472]">Total · vs {STANDARD_WEEK_HOURS} h week</span>
-          <span className="font-bold">
-            {hrs(data.weekTotal)} h{data.overtime > 0 && ` · ${hrs(data.overtime)} h over`}
-          </span>
-        </div>
-      </Card>
-    </section>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div className="flex justify-between gap-3 border-t border-[#4A5894] pt-3.5">
+        <span className="text-[#D3DBF2]">Total · vs {STANDARD_WEEK_HOURS} h week</span>
+        <span className="font-bold">
+          {hrs(data.weekTotal)} h{data.overtime > 0 && ` · ${hrs(data.overtime)} h over`}
+        </span>
+      </div>
+    </Panel>
   );
 }
 
 // ── 5. Fleet WOF & servicing ───────────────────────────────────────────
 
-function WofCell({ v }: { v: DashboardVehicle }) {
-  return (
-    <div className="flex flex-col items-start gap-1">
-      <span>{fmtDate(v.wofExpiry)}</span>
-      {v.wofDays !== null && <Note level={v.wofLevel}>{v.wofDays < 0 ? "Expired" : inDays(v.wofDays)}</Note>}
-    </div>
-  );
+function wofText(v: DashboardVehicle) {
+  if (v.wofDays === null) return "not set";
+  return `${fmtDate(v.wofExpiry)} · ${v.wofDays < 0 ? "expired" : inDays(v.wofDays).toLowerCase()}`;
 }
 
-function ServiceCell({ v }: { v: DashboardVehicle }) {
-  if (!v.serviceDate && v.serviceKm === null) return <span className="text-[#5B6472]">Not set</span>;
+function serviceText(v: DashboardVehicle) {
+  const due = [v.serviceDate && fmtDate(v.serviceDate), v.serviceKm !== null && `${v.serviceKm.toLocaleString("en-NZ")} km`]
+    .filter(Boolean)
+    .join(" or ");
+  if (!due) return "not set";
   const parts: string[] = [];
-  if (v.serviceDays !== null) parts.push(inDays(v.serviceDays));
+  if (v.serviceDays !== null) parts.push(inDays(v.serviceDays).toLowerCase());
   if (v.serviceKmLeft !== null) {
     parts.push(
       v.serviceKmLeft < 0
@@ -479,114 +500,47 @@ function ServiceCell({ v }: { v: DashboardVehicle }) {
         : `${v.serviceKmLeft.toLocaleString("en-NZ")} km to go`
     );
   }
-  return (
-    <div className="flex flex-col items-start gap-1">
-      <span>
-        {[v.serviceDate && fmtDate(v.serviceDate), v.serviceKm !== null && `${v.serviceKm.toLocaleString("en-NZ")} km`]
-          .filter(Boolean)
-          .join(" or ")}
-      </span>
-      {parts.length > 0 && <Note level={v.serviceLevel}>{parts.join(" · ")}</Note>}
-    </div>
-  );
+  return [due, ...parts].join(" · ");
 }
 
-function Note({ level, children }: { level: Level; children: React.ReactNode }) {
-  if (level === "ok") return <span className="text-[13px] text-[#5B6472]">{children}</span>;
-  return <Pill level={level}>{children}</Pill>;
-}
-
-function VehicleStatus({ v }: { v: DashboardVehicle }) {
-  return (
-    <div className="flex flex-wrap justify-end gap-1.5 lg:justify-start">
-      {v.labels.map((l) => (
-        <Pill key={l.text} level={l.level}>
-          {l.text}
-        </Pill>
-      ))}
-    </div>
-  );
-}
+const noteClass = (level: Level) => `block text-[13px] ${level === "alert" ? "font-semibold text-[#FFB3B3]" : "text-[#D3DBF2]"}`;
 
 function FleetSection({ vehicles }: { vehicles: DashboardVehicle[] }) {
   const alerts = vehicles.filter((v) => v.labels[0].level === "alert").length;
-  const th = "px-3 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-[#5B6472]";
   return (
-    <section aria-label="Fleet WOF and servicing" className="flex flex-col gap-3">
-      <SectionHeading title="Fleet · WOF & servicing" count={alerts} href="/fleet" linkLabel="Fleet" />
-
+    <Panel label="Fleet WOF and servicing">
+      <Heading title="WOF & servicing" count={alerts} href="/fleet" linkLabel="Fleet" />
       {vehicles.length === 0 ? (
-        <Card>
-          <Empty>No vehicles in Fleet yet.</Empty>
-        </Card>
+        <Empty>No vehicles in Fleet yet.</Empty>
       ) : (
-        <>
-          <Card className="hidden overflow-x-auto lg:block">
-            <table className="w-full border-collapse text-sm">
-              <thead className="border-b border-[#E3E1DA]">
-                <tr>
-                  <th className={th}>Vehicle</th>
-                  <th className={th}>Plate</th>
-                  <th className={th}>Driver</th>
-                  <th className={th}>WOF expires</th>
-                  <th className={th}>Next service</th>
-                  <th className={th}>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {vehicles.map((v) => (
-                  <tr key={v.id} className="border-b border-[#EFEDE7] align-top last:border-0">
-                    <td className="px-3 py-3 font-semibold">{v.name}</td>
-                    <td className="px-3 py-3 font-mono text-[13px]">{v.plate}</td>
-                    <td className="px-3 py-3">{v.driver ?? <span className="text-[#5B6472]">Unassigned</span>}</td>
-                    <td className="px-3 py-3">
-                      <WofCell v={v} />
-                    </td>
-                    <td className="px-3 py-3">
-                      <ServiceCell v={v} />
-                    </td>
-                    <td className="px-3 py-3">
-                      <VehicleStatus v={v} />
-                    </td>
-                  </tr>
+        <ul>
+          {vehicles.map((v) => (
+            <li key={v.id} className="flex items-center gap-3 border-t border-[#3D4A80] py-2.5">
+              <span
+                aria-hidden
+                className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-lg bg-[#4F37A8] text-[#D6C8FF]"
+              >
+                <Truck className="h-[22px] w-[22px]" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <span className="block font-semibold">
+                  {v.name} · {v.plate}
+                </span>
+                <span className="block text-[13px] text-[#D3DBF2]">{v.driver ?? "Unassigned"}</span>
+                <span className={noteClass(v.wofLevel)}>WOF {wofText(v)}</span>
+                <span className={noteClass(v.serviceLevel)}>Service {serviceText(v)}</span>
+              </div>
+              <div className="flex shrink-0 flex-col items-end gap-1.5">
+                {v.labels.map((l) => (
+                  <Tag key={l.text} colour={l.level}>
+                    {l.text}
+                  </Tag>
                 ))}
-              </tbody>
-            </table>
-          </Card>
-
-          <ul className="grid gap-2.5 md:grid-cols-2 lg:hidden">
-            {vehicles.map((v) => (
-              <li key={v.id}>
-                <Card className="flex flex-col gap-3 p-3.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex flex-col gap-0.5">
-                      <span className="text-[15px] font-bold">
-                        {v.name} · {v.plate}
-                      </span>
-                      <span className="text-[13px] text-[#5B6472]">{v.driver ?? "Unassigned"}</span>
-                    </div>
-                    <VehicleStatus v={v} />
-                  </div>
-                  <dl className="grid grid-cols-2 gap-3 text-sm">
-                    <div className="flex flex-col gap-0.5">
-                      <dt className="text-[11px] font-semibold uppercase tracking-wide text-[#5B6472]">WOF expires</dt>
-                      <dd>
-                        <WofCell v={v} />
-                      </dd>
-                    </div>
-                    <div className="flex flex-col gap-0.5">
-                      <dt className="text-[11px] font-semibold uppercase tracking-wide text-[#5B6472]">Next service</dt>
-                      <dd>
-                        <ServiceCell v={v} />
-                      </dd>
-                    </div>
-                  </dl>
-                </Card>
-              </li>
-            ))}
-          </ul>
-        </>
+              </div>
+            </li>
+          ))}
+        </ul>
       )}
-    </section>
+    </Panel>
   );
 }
